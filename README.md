@@ -27,14 +27,26 @@ that fit his profile. It is a static site with no build step and no paid tools.
 - Filters out jobs that do not fit: pay under **$18/hr** (hourly pay only; an annual salary is
   shown as listed), unpaid or commission-only posts, senior titles, full-time jobs, and jobs
   outside the NYC commute area (5 boroughs, nearby NJ, nearby NY, or remote with a New York link).
-- **Insurance track:** posts whose title or description clearly mentions insurance, claims,
-  underwriting, adjuster, or policy are tagged `"tag": "insurance"`. They get +25 score points
-  and a first reason like **"Insurance: claims role"**. For these posts the part-time, full-time,
-  and day checks are skipped. They still drop senior titles (senior, sr., lead, manager,
-  director, head of), MLM or commission-only spam, unpaid posts, and jobs outside the NYC
-  commute area. Annual salaries stay; the $18/hr floor applies only when hourly pay is listed.
-  Common benefit text (like "health insurance benefits") and store rules ("company policy") do
-  not tag a post as insurance.
+- **Internship / entry-level titles only (all sources):** a job is kept only when its **title**
+  matches one of: intern, internship, co-op, summer analyst, trainee, apprentice, assistant,
+  associate, clerk, aide, coordinator, representative, rep, technician, junior. "Intern"
+  variants like "Intern - Claims" count. A job is dropped when its title contains: senior, sr.,
+  sr, lead, manager, director, head of, principal, chief, vp, vice president, president,
+  officer, specialist, underwriter, adjuster, attorney, lawyer, counselor, counsel, physician,
+  nurse, engineer, architect, analyst (except "junior analyst"), estimator, consultant,
+  supervisor, administrator, examiner, inspector. Also dropped: warehouse, driver, babysitter,
+  nanny, caregiver, pet, dishwasher, barista, server, cook, cleaner, brand ambassador, unless
+  the title also has intern or student. The first match reason is **"Internship"** or
+  **"Entry level"**.
+- **Insurance track (strict title tag):** a job is tagged `"tag": "insurance"` only when its
+  **title** contains insurance, claims, underwriting, underwriter, adjuster, actuarial, or
+  policy. Description text never tags a job. Insurance-tagged jobs get +25 score points and a
+  reason like **"Insurance: claims role"** after the Internship / Entry level reason. For these
+  posts the part-time, full-time, and day checks are skipped. They still drop senior titles
+  (senior, sr., lead, manager, director, head of), MLM or commission-only spam, unpaid posts,
+  and jobs outside the NYC commute area. Annual salaries stay; the $18/hr floor applies only
+  when hourly pay is listed. Common benefit text ("health insurance benefits") and store rules
+  ("company policy") do not tag a post.
 - Filters by days he can work: **Monday, Thursday, Saturday, Sunday**. Hard reject when a post
   asks for *full-time only*, *must have open availability*, or a fixed day range that excludes
   his days (for example *Monday through Friday*, *mon-fri*, *m-f 9*, *Tuesday to Saturday*). A
@@ -142,13 +154,23 @@ overwrite `docs/jobs.json`.
 
 ## Keys and secrets (free, no card)
 
-Add these two repository secrets: repo → **Settings → Secrets and variables → Actions →
+Add these repository secrets: repo → **Settings → Secrets and variables → Actions →
 New repository secret**.
 
 | Secret | What it is | Where to get it |
 | --- | --- | --- |
 | `RAPIDAPI_KEY` | JSearch API key (JSearch uses `/search-v2`) | rapidapi.com → JSearch → Basic (free) plan → copy the API key |
 | `JOBRADAR_PASSPHRASE` | Passphrase that locks `docs/jobs.json` | You choose it. Put your own value here, for example `JOBRADAR_PASSPHRASE=<your passphrase>` |
+| `NTFY_TOPIC` | ntfy.sh topic for the morning phone push (free, no account) | Open the ntfy app, subscribe to a topic name you choose, and put the same name here |
+
+### Morning phone push (ntfy)
+
+At the end of a live run, `fetch_jobs.py` POSTs a short plain text summary of the top 5 jobs
+(score, title, company, location, pay) to `https://ntfy.sh/<NTFY_TOPIC>`. The `Title` header is
+`JobRadar: N new jobs`, and the `Click` header opens
+`https://szugurov8998.github.io/jobradar/`. If `NTFY_TOPIC` is missing or the POST fails, the
+script logs a warning and the run still finishes. Mock runs skip the push. To print the message
+without sending it, run `python fetch_jobs.py --dry-run-push` (works with `--mock` too).
 
 **rusrek.com needs no key.** Adzuna and The Muse are not used (Adzuna asks for a card for real
 access; The Muse's public endpoint now answers 403 to cloud machines).
@@ -171,7 +193,7 @@ GitHub Pages can serve it for free.
    git push -u origin main
    ```
 
-3. Add the two secrets from the table above.
+3. Add the secrets from the table above.
 4. Actions → **Fetch jobs** → **Run workflow**. Check the run log. Missing keys show as
    `source skipped`. On success the workflow commits the new encrypted `docs/jobs.json`.
 5. Check the run log for errors, then make the repo **public**: Settings → General → scroll to
@@ -197,7 +219,9 @@ Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `MAX_JOBS`) and
 `jobradar_sources.py` (`JSEARCH_QUERIES`, `JSEARCH_MAX_CALLS`, `NYC_JOBS_LIMIT`,
 `RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Filter constants are at the top of
 `fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`,
-`BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`, `INSURANCE_RE`,
-`INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`. Scoring and skip rules are in
-`evaluate()`. Insurance detection is in `insurance_signal()`.
+`BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`, `INSURANCE_TITLE_RE`,
+`INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`, `ROLE_KEEP_TITLE_RE`,
+`ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`. Scoring and skip rules are in `evaluate()`.
+Insurance detection is in `insurance_signal()`; the entry-level title check is in
+`role_title_kind()`. The ntfy push is in `send_ntfy()`.
 Area chips are in `docs/app.js` (`AREAS`).
