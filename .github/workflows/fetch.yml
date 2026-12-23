@@ -50,7 +50,6 @@ jobs:
         if: steps.timecheck.outputs.run == 'true'
         env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
-          THEMUSE_KEY: ${{ secrets.THEMUSE_KEY }}
           JOBRADAR_PASSPHRASE: ${{ secrets.JOBRADAR_PASSPHRASE }}
         run: python fetch_jobs.py
 

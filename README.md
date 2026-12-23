@@ -6,13 +6,17 @@ that fit his profile. It is a static site with no build step and no paid tools.
 
 ## What it does
 
-- Fetches jobs from two free APIs: **JSearch** (RapidAPI) and **The Muse**.
+- Fetches jobs from two sources:
+  - **JSearch** (RapidAPI, `/search-v2`, covers Google for Jobs postings). Needs `RAPIDAPI_KEY`.
+  - **rusrek.com** (R.Reklama, Brooklyn Russian classifieds; work listings under
+    `/mall/job_help_wanted-.../`). Read without a key.
 - Normalizes every listing to one shape, dedupes by company + title + location.
 - Filters out jobs that do not fit: pay under **$18/hr** (when pay is listed), unpaid or
   commission-only posts, senior titles, full-time jobs, Monday–Friday-only jobs, and jobs
   outside the NYC commute area (5 boroughs, nearby NJ, nearby NY, or remote with a New York link).
 - Scores each job 0–100. It adds points for pay, NYC location, and words like *part-time*,
   *weekend*, *Saturday/Sunday*, *flexible*, *student*, *no experience*, *entry level*.
+  Russian posts count too: *выходные*, *гибкий график*, *студент*, *без опыта*, *подработка*.
 - Keeps the top **20** matches, sorted by score, then by newest date.
 - **Encrypts** the result with AES-GCM and writes only the locked file to `docs/jobs.json`.
   Plain job data is never written to `docs/` and never committed.
@@ -24,12 +28,24 @@ The page has a passphrase gate, a search box, and a row of location chips:
 **All, Manhattan, Brooklyn, Queens, Bronx, Staten Island, New Jersey**.
 Chips and search work together.
 
+### Notes on rusrek.com
+
+- No key, no login, no cookies. The script reads two category pages (page 1 and 2), then up to
+  12 listing pages, with a 0.8 second pause between requests and a normal browser user agent.
+- Listing pages carry a schema.org `JobPosting` block (title, text, date, city). The parser falls
+  back to plain HTML, and the whole source sits behind try/except so it never blocks JSearch.
+- rusrek.com is behind Cloudflare. From cloud machines it often answers **403** (this includes
+  GitHub Actions runners and other servers). When that happens the log shows
+  `rusrek: list page ... returned HTTP 403 ... - skipped`, the source is marked `skipped` in
+  `docs/jobs.json`, and the JSearch results still save normally.
+- rusrek posts often have no company name. Those show as **"RusRek poster"**.
+
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `fetch_jobs.py` | Fetch, normalize, filter, score, encrypt, write `docs/jobs.json` |
-| `fixtures/mock_jobs.json` | Invented test listings in each API's raw shape (test only) |
+| `fixtures/mock_jobs.json` | Invented test listings in each source's raw shape (test only) |
 | `docs/index.html`, `docs/app.js`, `docs/styles.css`, `docs/icon.svg` | The static mobile page and passphrase gate |
 | `docs/jobs.json` | Encrypted output (currently sample data, marked `"sample": true` inside) |
 | `.github/workflows/fetch.yml` | Daily run at 7:00 AM New York time + manual run |
@@ -67,22 +83,25 @@ python -m http.server 8000 -d docs
 
 Do not open the page with `file://`; the browser needs `http://localhost` or `https://`
 for WebCrypto. `--mock` marks the data `"sample": true` inside, so the page shows a yellow
-"Sample data" banner. The first live run replaces it with real listings. If a key is missing,
-that source is skipped and logged. If no source can run, or `JOBRADAR_PASSPHRASE` is missing in a
-live run, the script exits with an error and does not overwrite `docs/jobs.json`.
+"Sample data" banner. The first live run replaces it with real listings. If a source fails or a
+key is missing, that source is skipped and logged. If no source can run, or
+`JOBRADAR_PASSPHRASE` is missing in a live run, the script exits with an error and does not
+overwrite `docs/jobs.json`.
 
 ## Keys and secrets (free, no card)
 
-Add these three repository secrets: repo → **Settings → Secrets and variables → Actions →
+Add these two repository secrets: repo → **Settings → Secrets and variables → Actions →
 New repository secret**.
 
 | Secret | What it is | Where to get it |
 | --- | --- | --- |
-| `RAPIDAPI_KEY` | JSearch API key | rapidapi.com → JSearch → Basic (free) plan → copy the API key |
-| `THEMUSE_KEY` | The Muse API key | themuse.com/developers/api/v2 → register a free app |
+| `RAPIDAPI_KEY` | JSearch API key (JSearch uses `/search-v2`) | rapidapi.com → JSearch → Basic (free) plan → copy the API key |
 | `JOBRADAR_PASSPHRASE` | Passphrase that locks `docs/jobs.json` | You choose it. Put your own value here, for example `JOBRADAR_PASSPHRASE=<your passphrase>` |
 
-For local testing, put the same names in `.env` (copy `.env.example`). Adzuna is not used.
+**rusrek.com needs no key.** Adzuna and The Muse are not used (Adzuna asks for a card for real
+access; The Muse's public endpoint now answers 403 to cloud machines).
+
+For local testing, put the same names in `.env` (copy `.env.example`).
 
 ## GitHub setup: private first, then public
 
@@ -100,7 +119,7 @@ GitHub Pages can serve it for free.
    git push -u origin main
    ```
 
-3. Add the three secrets from the table above.
+3. Add the two secrets from the table above.
 4. Actions → **Fetch jobs** → **Run workflow**. Check the run log. Missing keys show as
    `source skipped`. On success the workflow commits the new encrypted `docs/jobs.json`.
 5. Check the run log for errors, then make the repo **public**: Settings → General → scroll to
@@ -123,5 +142,6 @@ clock reads 07. So it runs at 7:00 AM New York all year.
 ## Change the profile
 
 Edit the constants at the top of `fetch_jobs.py`: `PAY_FLOOR_HOURLY`, `MAX_JOBS`,
-`JSEARCH_QUERIES`, `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`.
-Scoring and skip rules are in `evaluate()`. Area chips are in `docs/app.js` (`AREAS`).
+`JSEARCH_QUERIES`, `RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`, `NYC_AREAS`, `NEARBY_NJ`,
+`NEARBY_NY`, `EXCLUDE_PHRASES`. Scoring and skip rules are in `evaluate()`.
+Area chips are in `docs/app.js` (`AREAS`).
