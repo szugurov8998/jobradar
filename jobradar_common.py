@@ -27,6 +27,10 @@ NY_TZ = ZoneInfo("America/New_York")
 PAY_FLOOR_HOURLY = 18.0
 
 
+# Annual salaries are checked only against this floor, not the hourly floor.
+PAY_FLOOR_ANNUAL = 38000.0
+
+
 MAX_JOBS = 20
 
 
@@ -68,6 +72,18 @@ PAY_RU_RANGE_RE = re.compile(
 
 PAY_RU_SINGLE_RE = re.compile(
     r"(?:от\s+)?\$?\s?(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:\$|долл\w*)?\s*(?:в\s*час|за\s*час|/час|в\s*ч\.|in\s*hour|/hr|per\s*hour)",
+    re.I,
+)
+
+# Annual pay in free text: "$52,791/yr", "$50,000 - $60,000 per year".
+ANNUAL_RANGE_RE = re.compile(
+    r"\$\s?([0-9][0-9,]{3,})(?:\.\d{1,2})?\s*(?:-|–|—|to)\s*\$?\s?([0-9][0-9,]{3,})(?:\.\d{1,2})?"
+    r"\s*(?:/|per\s*)?\s*(?:yr|year|annum)\b",
+    re.I,
+)
+
+ANNUAL_SINGLE_RE = re.compile(
+    r"\$\s?([0-9][0-9,]{3,})(?:\.\d{1,2})?\s*(?:/|per\s*)?\s*(?:yr|year|annum)\b",
     re.I,
 )
 
@@ -157,6 +173,36 @@ def extract_pay_ru_from_text(text: str) -> tuple[float | None, float | None]:
     if m:
         return _num(m.group(1)), _num(m.group(1))
     return None, None
+
+
+def extract_annual_pay_from_text(text: str) -> tuple[float | None, float | None]:
+    """Find an annual salary written in the description, e.g. '$52,791/yr'."""
+    if not text:
+        return None, None
+    m = ANNUAL_RANGE_RE.search(text)
+    if m:
+        return float(m.group(1).replace(",", "")), float(m.group(2).replace(",", ""))
+    m = ANNUAL_SINGLE_RE.search(text)
+    if m:
+        value = float(m.group(1).replace(",", ""))
+        return value, value
+    return None, None
+
+
+def format_annual_pay(min_a: float | None, max_a: float | None) -> str | None:
+    if min_a is None and max_a is None:
+        return None
+
+    def fmt(v: float) -> str:
+        if abs(v - round(v)) < 0.01:
+            return f"${v:,.0f}"
+        return f"${v:,.2f}"
+
+    low = min_a if min_a is not None else max_a
+    high = max_a if max_a is not None else min_a
+    if abs(high - low) >= 0.01:
+        return f"{fmt(low)}–{fmt(high)}/year"
+    return f"{fmt(low)}/year"
 
 
 def format_pay(min_h: float | None, max_h: float | None, estimated: bool = False) -> str | None:
