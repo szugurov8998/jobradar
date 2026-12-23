@@ -7,6 +7,7 @@ Run:
 
 Sources:
     JSearch (RapidAPI, /search-v2)   needs RAPIDAPI_KEY
+    NYC Jobs (NYC Open Data, Socrata) no key, part-time postings
     rusrek.com (public HTML pages)   no key, read gently with a browser user agent
 
 Output: docs/jobs.json, an AES-GCM encrypted envelope. docs/index.html asks
@@ -77,6 +78,21 @@ BROWSER_UA = (
     "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
 )
 
+# NYC Open Data: "Jobs NYC Postings" (official DCAS city job board). Keyless Socrata API.
+NYC_JOBS_API = "https://data.cityofnewyork.us/resource/kpav-sd4t.json"
+NYC_JOBS_LIMIT = 1000
+NYC_JOBS_WHERE = "full_time_part_time_indicator='P'"
+# The API rows have no apply URL field today. Fall back to the NYC jobs search page.
+NYC_JOBS_SEARCH_URL = "https://www.nyc.gov/employment"
+NYC_LINK_FIELDS = ("posting_url", "apply_url", "job_url", "job_link", "url", "link")
+NYC_BOROUGH_PATTERNS = (
+    ("Manhattan, NY", re.compile(r"\bmanhattan\b", re.I)),
+    ("Brooklyn, NY", re.compile(r"\b(?:brooklyn|bklyn)\b", re.I)),
+    ("Queens, NY", re.compile(r"\b(?:queens|qns)\b|\bl\s*i\s*city\b|\blong\s+island\s+city\b", re.I)),
+    ("Bronx, NY", re.compile(r"\bbronx\b", re.I)),
+    ("Staten Island, NY", re.compile(r"\bstaten\s+island\b", re.I)),
+)
+
 # Locations that count as "reachable commute".
 NYC_AREAS = [
     "new york", "manhattan", "brooklyn", "queens", "bronx", "staten island",
@@ -104,6 +120,17 @@ EXCLUDE_PHRASES = [
     "unpaid", "volunteer", "no pay", "equity only", "for credit",
     "без оплаты", "волонт",
 ]
+# Hard blocklist: MLM and commission spam. Dropped before scoring.
+BLOCKED_COMPANY_RE = re.compile(
+    r"\b(?:vector marketing|cutco|primerica|world financial group|wfg|"
+    r"southwestern advantage|american income life|globe life)\b",
+    re.I,
+)
+BLOCKED_PHRASE_RE = re.compile(
+    r"uncapped commission|100%\s*commission|base-appt|per appointment|"
+    r"be your own boss|1099 contractor|make up to \$[0-9,]{3,}",
+    re.I,
+)
 SENIOR_TITLE_RE = re.compile(
     r"\b(senior|sr\.?|director|principal|vice president|vp|chief|head of|owner|cdl)\b",
     re.I,
@@ -113,8 +140,38 @@ WEEKEND_RE = re.compile(
     re.I,
 )
 WEEKDAY_ONLY_RE = re.compile(
-    r"\b(mon(?:day)?)\s*(?:-|–|—|to|through)\s*(fri(?:day)?)\b|\bm\s*[-/]\s*f\b"
-    r"|\b(пн|понедельник)\s*[-–—]\s*(пт|пятниц\w*)",
+    r"\bm\s*[-/]\s*f\b|\b(пн|понедельник)\s*[-–—]\s*(пт|пятниц\w*)",
+    re.I,
+)
+# Fixed day ranges like "Monday through Friday" or "Tuesday to Saturday".
+DAY_RANGE_RE = re.compile(
+    r"\b(mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)"
+    r"\s*(?:-|–|—|to|through)\s*"
+    r"(mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b",
+    re.I,
+)
+DAY_INDEX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+HIS_DAYS = {0, 3, 5, 6}  # Monday, Thursday, Saturday, Sunday
+FULL_TIME_ONLY_RE = re.compile(
+    r"\bfull[\s-]?time\s+only\b|\bonly\s+full[\s-]?time\b"
+    r"|\bmust\s+(?:be\s+)?(?:available\s+)?full[\s-]?time\b",
+    re.I,
+)
+OPEN_AVAIL_RE = re.compile(
+    r"\bmust\s+have\s+open\s+availability\b|\bopen\s+availability\s+(?:is\s+)?required\b"
+    r"|\brequires?\s+open\s+availability\b|\bopen\s+availability\s+only\b",
+    re.I,
+)
+SHIFT_FLEX_RE = re.compile(
+    r"\b(?:shift\s+work|shift\s+schedules?|choose\s+your\s+own\s+shifts?|pick\s+your\s+shifts?|per\s+diem)\b",
+    re.I,
+)
+EVENT_GIG_RE = re.compile(
+    r"\b(?:event\s+staff|event\s+staffing|catering|banquets?|brand\s+ambassador)\b", re.I
+)
+TUTOR_STUDENT_WORKER_RE = re.compile(r"\b(?:student\s+worker|tutors?|tutoring)\b", re.I)
+WEEKDAY_MENTION_RE = re.compile(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekdays?|weekends?)\b",
     re.I,
 )
 NO_EXPERIENCE_RE = re.compile(
@@ -257,6 +314,7 @@ def _base_job(**kw) -> dict:
         "title": "", "company": "", "location": "", "source": "",
         "apply_url": "", "posted_date": None,
         "pay_min_h": None, "pay_max_h": None, "pay_estimated": False,
+        "pay_text": None,
         "text": "", "employment": "", "sample": False,
         **kw,
     }
@@ -289,6 +347,89 @@ def normalize_jsearch(raw: dict) -> dict:
         pay_max_h=max_h,
         text=text,
         employment=str(raw.get("job_employment_type") or ""),
+    )
+
+
+def nyc_posting_allowed(raw: dict) -> bool:
+    """NYC Jobs: skip Internal postings (city employees only)."""
+    return str(raw.get("posting_type") or "").strip().lower() != "internal"
+
+
+def nyc_location(work_location: str) -> str:
+    """Detect the borough from the street address text. Never guess: default New York."""
+    loc = work_location or ""
+    for label, pattern in NYC_BOROUGH_PATTERNS:
+        if pattern.search(loc):
+            return label
+    return "New York, NY"
+
+
+def _money_text(value) -> str | None:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if v.is_integer():
+        return f"${int(v):,}"
+    return f"${v:,.2f}".rstrip("0").rstrip(".")
+
+
+def nyc_salary_text(from_v, to_v, frequency: str) -> str | None:
+    """Show a non-hourly salary as listed, e.g. '$41,600–$43,680/year'."""
+    low = _money_text(from_v)
+    high = _money_text(to_v)
+    if low is None and high is None:
+        return None
+    suffix = {
+        "annual": "/year", "yearly": "/year", "daily": "/day",
+        "weekly": "/week", "monthly": "/month",
+    }.get((frequency or "").strip().lower(), "")
+    if low is not None and high is not None and low != high:
+        return f"{low}–{high}{suffix}"
+    return f"{low or high}{suffix}"
+
+
+def normalize_nyc_jobs(raw: dict) -> dict:
+    """Raw Socrata row from NYC Open Data kpav-sd4t (Jobs NYC Postings)."""
+    text = clean_html(raw.get("job_description") or "")
+    title = str(raw.get("business_title") or raw.get("civil_service_title") or "").strip()
+    company = str(raw.get("agency") or "").strip()
+    frequency = str(raw.get("salary_frequency") or "").strip()
+    min_h = max_h = None
+    pay_text = None
+    if frequency.lower() == "hourly":
+        try:
+            if raw.get("salary_range_from") not in (None, ""):
+                min_h = float(raw["salary_range_from"])
+            if raw.get("salary_range_to") not in (None, ""):
+                max_h = float(raw["salary_range_to"])
+        except (TypeError, ValueError):
+            min_h = max_h = None
+    else:
+        pay_text = nyc_salary_text(raw.get("salary_range_from"), raw.get("salary_range_to"), frequency)
+
+    url = ""
+    for key in NYC_LINK_FIELDS:
+        value = str(raw.get(key) or "").strip()
+        if value.startswith(("http://", "https://")):
+            url = value
+            break
+    if not url:
+        url = NYC_JOBS_SEARCH_URL
+
+    indicator = str(raw.get("full_time_part_time_indicator") or "").strip().upper()
+    return _base_job(
+        title=title,
+        company=company,
+        location=nyc_location(str(raw.get("work_location") or raw.get("work_location_1") or "")),
+        source="nyc_jobs",
+        apply_url=url,
+        posted_date=parse_date(raw.get("posting_date")),
+        pay_min_h=min_h,
+        pay_max_h=max_h,
+        pay_text=pay_text,
+        text=text,
+        employment="PART_TIME" if indicator == "P" else "",
     )
 
 
@@ -485,6 +626,38 @@ def _resp_text(resp) -> str:
     return resp.text
 
 
+def fetch_nyc_jobs() -> list[dict] | None:
+    """Read NYC Open Data "Jobs NYC Postings" (keyless). Never raises."""
+    headers = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
+    try:
+        resp = requests.get(
+            NYC_JOBS_API,
+            headers=headers,
+            params={"$limit": str(NYC_JOBS_LIMIT), "$where": NYC_JOBS_WHERE},
+            timeout=REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        rows = resp.json()
+        if not isinstance(rows, list):
+            log.warning("nyc jobs: response is not a list - source skipped")
+            return None
+        jobs: list[dict] = []
+        internal = 0
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            if not nyc_posting_allowed(item):
+                internal += 1
+                continue
+            jobs.append(normalize_nyc_jobs(item))
+        log.info("nyc jobs: %d part-time rows, %d internal skipped, %d raw jobs",
+                 len(rows), internal, len(jobs))
+        return jobs if jobs else None
+    except Exception as exc:  # noqa: BLE001 - never block JSearch results
+        log.warning("nyc jobs: source failed: %s", exc)
+        return None
+
+
 def fetch_rusrek() -> list[dict] | None:
     """Read rusrek.com without a key, gently. Never raises; returns None on failure."""
     headers = {
@@ -566,6 +739,19 @@ def classify_location(location: str, text: str) -> tuple[str | None, str]:
     return None, location.strip()
 
 
+def conflicting_day_range(hay: str) -> str | None:
+    """Return 'Mon-Fri' style text when the post states a fixed day range that excludes his days."""
+    for m in DAY_RANGE_RE.finditer(hay):
+        start = DAY_INDEX[m.group(1)[:3].lower()]
+        end = DAY_INDEX[m.group(2)[:3].lower()]
+        span = (end - start) % 7 + 1
+        days = {(start + i) % 7 for i in range(span)}
+        # A fixed range of 5 or more days that misses one of his days is a clear conflict.
+        if span >= 5 and not HIS_DAYS <= days:
+            return f"{m.group(1).title()}–{m.group(2).title()}"
+    return None
+
+
 def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     """Return (score, reasons, skip_reason). score is None when the job is skipped."""
     title = job["title"]
@@ -575,6 +761,10 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     employment = (job["employment"] or "").lower()
     hay = f"{title} {text}".lower()
     title_l = title.lower()
+
+    # Hard blocklist: MLM and commission spam. Drop before scoring.
+    if BLOCKED_COMPANY_RE.search(company) or BLOCKED_PHRASE_RE.search(f"{title} {text}"):
+        return None, [], "blocked MLM/commission post"
 
     if not title or not company or not url:
         return None, [], "missing title, company, or link"
@@ -595,19 +785,32 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     if listed and low < PAY_FLOOR_HOURLY:
         return None, [], f"pay below ${PAY_FLOOR_HOURLY:.0f}/hr floor"
 
+    pay_text = job.get("pay_text") or None
     has_part_time = bool(PART_TIME_RE.search(hay)) or "part" in employment
     has_weekend = bool(WEEKEND_RE.search(hay))
     has_flexible = bool(FLEXIBLE_RE.search(hay))
+    has_shift_flex = bool(SHIFT_FLEX_RE.search(hay))
+    has_event_gig = bool(EVENT_GIG_RE.search(hay))
+    has_tutor_student = bool(TUTOR_STUDENT_WORKER_RE.search(hay))
     has_student = bool(STUDENT_RE.search(hay))
     has_no_exp = bool(NO_EXPERIENCE_RE.search(hay))
     has_entry = "entry level" in hay or "entry-level" in hay
     is_intern = bool(re.search(r"\bintern(ship)?\b", title_l))
-    weekday_only = bool(WEEKDAY_ONLY_RE.search(hay))
     full_time = "full" in employment and "part" not in employment
+    day_range_conflict = conflicting_day_range(hay)
+    weekday_only = bool(WEEKDAY_ONLY_RE.search(hay))
 
-    # Full-time roles, and jobs tied to Monday-Friday, do not fit the days he can work.
-    if full_time and not (has_part_time and (has_weekend or has_flexible or has_student)):
+    # Hard day conflicts: full-time only, open availability, and schedules that
+    # exclude his days (Monday-Friday, m-f, Tuesday-Saturday, and similar).
+    if FULL_TIME_ONLY_RE.search(hay):
+        return None, [], "asks for full-time only"
+    if OPEN_AVAIL_RE.search(hay):
+        return None, [], "requires open availability"
+    # A full-time field is fine when the text also offers part-time.
+    if full_time and not has_part_time:
         return None, [], "full-time role"
+    if day_range_conflict:
+        return None, [], f"fixed schedule {day_range_conflict}"
     if weekday_only and not has_weekend:
         return None, [], "Monday-Friday schedule"
 
@@ -621,19 +824,31 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
         if low >= 21:
             score += 5
         reasons.append(f"Pay listed at {pay_str}")
+    elif pay_text:
+        score += 10
+        reasons.append(f"Pay listed as {pay_text}")
     else:
         pay_str = None
 
-    # Schedule and student fit
+    # Schedule and student fit: strong boosts for the days and gigs he can take.
     if has_part_time:
         score += 10
         reasons.append("Part-time role")
     if has_weekend:
-        score += 12
+        score += 16
         reasons.append("Weekend or Saturday/Sunday shifts mentioned")
     if has_flexible:
-        score += 8
+        score += 10
         reasons.append("Flexible schedule mentioned")
+    if has_shift_flex:
+        score += 10
+        reasons.append("Shift work or per diem mentioned")
+    if has_event_gig:
+        score += 10
+        reasons.append("Event, catering, or banquet work")
+    if has_tutor_student:
+        score += 8
+        reasons.append("Student worker or tutor role")
     if has_student:
         score += 8
         reasons.append("Student-friendly posting")
@@ -661,11 +876,22 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
         score += 4
         reasons.append("Remote role with a New York link")
 
-    if not listed:
+    if not listed and not pay_text:
         reasons.append("Pay not listed — check the rate before you apply")
 
+    # Neutral posts: no day or schedule words. Tell him the days are not stated.
+    has_day_info = (
+        has_weekend or has_flexible or has_shift_flex
+        or bool(WEEKDAY_MENTION_RE.search(hay))
+    )
+    if not has_day_info:
+        if len(reasons) > 4:
+            reasons = reasons[:4]
+        # Put it near the front: the card shows the first two reasons.
+        reasons.insert(1 if reasons else 0, "Days: confirm with employer")
+
     score = max(0, min(100, score))
-    return score, reasons[:4], ""
+    return score, reasons[:5], ""
 
 
 def clean_location_key(location: str) -> str:
@@ -736,19 +962,26 @@ def build_output(groups: list[tuple[str, list[dict] | None]], is_sample: bool, m
     scored: list[dict] = []
     for label, jobs in groups:
         if jobs is None:
-            source_status.append({"name": label, "status": "skipped", "raw_count": 0, "kept_count": 0})
+            source_status.append({"name": label, "status": "skipped", "raw_count": 0,
+                                  "kept_count": 0, "blocked_count": 0})
             continue
         kept = 0
+        blocked = 0
         for job in jobs:
             score, reasons, skip = evaluate(job)
             if score is None:
-                log.info("skip [%s] %r at %r: %s", label, job["title"], job["company"], skip)
+                if skip.startswith("blocked"):
+                    blocked += 1
+                    log.info("blocked [%s] %r at %r: %s", label, job["title"], job["company"], skip)
+                else:
+                    log.info("skip [%s] %r at %r: %s", label, job["title"], job["company"], skip)
                 continue
             kept += 1
             scored.append({
                 "title": job["title"],
                 "company": job["company"],
-                "pay": format_pay(job["pay_min_h"], job["pay_max_h"], job["pay_estimated"]),
+                "pay": format_pay(job["pay_min_h"], job["pay_max_h"], job["pay_estimated"])
+                       or job.get("pay_text"),
                 "location": job["location"] or "New York, NY",
                 "source": label,
                 "apply_url": job["apply_url"],
@@ -759,9 +992,9 @@ def build_output(groups: list[tuple[str, list[dict] | None]], is_sample: bool, m
             })
         source_status.append({
             "name": label, "status": "ok",
-            "raw_count": len(jobs), "kept_count": kept,
+            "raw_count": len(jobs), "kept_count": kept, "blocked_count": blocked,
         })
-        log.info("%s: %d raw, %d kept", label, len(jobs), kept)
+        log.info("%s: %d raw, %d kept, %d blocked (MLM/commission)", label, len(jobs), kept, blocked)
 
     # Dedupe by company + title + location.
     unique: dict[str, dict] = {}
@@ -799,9 +1032,12 @@ def load_mock_groups() -> list[tuple[str, list[dict] | None]]:
     for key, label, normalizer in (
         ("jsearch", "JSearch", normalize_jsearch),
         ("rusrek", "RusRek", normalize_rusrek),
+        ("nyc_jobs", "NYC Jobs", normalize_nyc_jobs),
     ):
-        items = [dict(normalizer(item), sample=True) for item in raw.get(key, [])]
-        groups.append((label, items))
+        items = [item for item in raw.get(key, []) if isinstance(item, dict)]
+        if key == "nyc_jobs":
+            items = [item for item in items if nyc_posting_allowed(item)]
+        groups.append((label, [dict(normalizer(item), sample=True) for item in items]))
     return groups
 
 
@@ -833,6 +1069,7 @@ def main(argv: list[str] | None = None) -> int:
         is_sample = False
         groups = [
             ("JSearch", fetch_jsearch()),
+            ("NYC Jobs", fetch_nyc_jobs()),
             ("RusRek", fetch_rusrek()),
         ]
         if all(jobs is None for _, jobs in groups):
