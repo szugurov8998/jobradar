@@ -8,12 +8,14 @@ that fit his profile. It is a static site with no build step and no paid tools.
 
 - Fetches jobs from these sources:
   - **JSearch** (RapidAPI, `/search-v2`, covers Google for Jobs postings). Needs `RAPIDAPI_KEY`.
-    Each run makes **5 calls** (the free plan allows 200 calls a month): **4 company-targeted
-    carrier queries + 1 insurance query**. It has **50 carrier queries** for 25 big carriers
-    (two forms each: `<company> intern New York` and `<company> underwriting OR claims New
-    York`) plus **4 rotating insurance queries**. The rotation is described below. Results
-    from a carrier query keep source `JSearch` and get **"Carrier search"** as the second
-    match reason. The two old general student queries are no longer in the 5-call rotation.
+    Each run makes **5 calls** (the free plan allows 200 calls a month). On **even New York
+    dates**: **4 company-targeted carrier queries + 1 insurance query**. On **odd New York
+    dates**: **3 carrier queries + 1 insurance query + `part time student jobs in New York,
+    NY`**. It has **50 carrier queries** for 25 big carriers (two forms each: `<company>
+    intern New York` and `<company> underwriting OR claims New York`) plus **4 rotating
+    insurance queries** and one student query. The rotation is described below. Results from
+    a carrier query keep source `JSearch` and get **"Carrier search"** as the second match
+    reason. The old weekend student query is not in the 5-call rotation.
   - **NYC Jobs** (NYC Open Data "Jobs NYC Postings", Socrata dataset `kpav-sd4t`, official DCAS
     city job board). Read without a key. Only part-time rows are requested, and `Internal`
     postings are skipped.
@@ -224,21 +226,28 @@ Skipped sources (checked, but no usable free public JSON feed):
 
 ### JSearch rotation (cloud carrier coverage)
 
-Each daily run uses 5 JSearch calls: the next **4 carrier queries** plus **1 insurance query**.
+Each daily run uses 5 JSearch calls. The New York calendar date picks the mix:
+
+- **Even date:** **4 carrier queries + 1 insurance query**.
+- **Odd date:** **3 carrier queries + 1 insurance query + `part time student jobs in New
+  York, NY`**. The student query is the fifth call and does not move the carrier cursor.
+
+Details:
 
 - **Carrier names (25):** Travelers, Chubb, The Hartford, AIG, MetLife, New York Life,
   Prudential, MassMutual, Guardian, Zurich, Allianz, Nationwide, CNA, Markel, Everest,
   W.R. Berkley, Arch, Starr, Munich Re, Swiss Re, Hiscox, Marsh, Aon, WTW, Gallagher.
 - **Carrier query forms (50):** first all 25 `<company> intern New York` queries, then all 25
-  `<company> underwriting OR claims New York` queries. The cursor moves **4 places per day**
-  and wraps at the end. In the first 6-7 runs it covers 24-25 carriers with the intern form;
-  after that the underwriting/claims forms start, and all 50 carrier queries finish in
-  **13 runs** (about 12-13 days at one run a day). Then the cycle repeats.
+  `<company> underwriting OR claims New York` queries. The cursor moves by the number of
+  carrier calls used (**4** on even dates, **3** on odd dates) and wraps at the end. Every
+  carrier query runs in order with no gaps; all 50 finish in about **14 days** at one run a
+  day, then the cycle repeats.
 - **Insurance query (4, one per run):** claims assistant New York; underwriting assistant New
   York; insurance agency customer service representative New York; insurance intern New York.
 - **Marking:** JSearch jobs from a carrier query keep `"source": "JSearch"` and get
-  **"Carrier search"** as the second match reason. Generic JSearch jobs do not get this
-  reason. The site keeps older postings until they fall out of the top 20.
+  **"Carrier search"** as the second match reason. Generic JSearch jobs, including the
+  student query, do not get this reason. The site keeps older postings until they fall out of
+  the top 20.
 - Rotation is picked by the New York date, so the order is stable for the day. To see the
   next queries, call `select_jsearch_queries()` in `jobradar_sources.py`.
 
@@ -381,8 +390,9 @@ clock reads 07. So it runs at 7:00 AM New York all year.
 
 Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `PAY_FLOOR_ANNUAL`, `MAX_JOBS`) and
 `jobradar_sources.py` (`JSEARCH_CARRIER_NAMES`, `JSEARCH_CARRIER_QUERIES`,
-`JSEARCH_INSURANCE_QUERIES`, `JSEARCH_MAX_CALLS`, `JSEARCH_CARRIER_CALLS_PER_RUN`,
-`NYC_JOBS_LIMIT`, `RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Carrier sources are in
+`JSEARCH_INSURANCE_QUERIES`, `JSEARCH_STUDENT_QUERY`, `JSEARCH_MAX_CALLS`,
+`JSEARCH_CARRIER_CALLS_PER_RUN`, `JSEARCH_CARRIER_CURSOR_EPOCH`, `NYC_JOBS_LIMIT`,
+`RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Carrier sources are in
 `jobradar_careers.py` (`CARRIER_SOURCES`, `CARRIER_MAX_JOBS_PER_COMPANY`, `CARRIER_TIMEOUT`,
 `WORKDAY_SEARCH_TEXT`, `LOCAL_ONLY_SKIP_MESSAGE`).
 Filter constants are at the top of `fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`,
