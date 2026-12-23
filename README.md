@@ -6,23 +6,39 @@ that fit his profile. It is a static site with no build step and no paid tools.
 
 ## What it does
 
-- Fetches jobs from two sources:
+- Fetches jobs from three sources:
   - **JSearch** (RapidAPI, `/search-v2`, covers Google for Jobs postings). Needs `RAPIDAPI_KEY`.
+  - **NYC Jobs** (NYC Open Data "Jobs NYC Postings", Socrata dataset `kpav-sd4t`, official DCAS
+    city job board). Read without a key. Only part-time rows are requested, and `Internal`
+    postings are skipped.
   - **rusrek.com** (R.Reklama, Brooklyn Russian classifieds; work listings under
     `/mall/job_help_wanted-.../`). Read without a key.
 - Normalizes every listing to one shape, dedupes by company + title + location.
-- Filters out jobs that do not fit: pay under **$18/hr** (when pay is listed), unpaid or
-  commission-only posts, senior titles, full-time jobs, Monday–Friday-only jobs, and jobs
+- Drops MLM and commission spam before scoring. Company blocklist: Vector Marketing, Cutco,
+  Primerica, World Financial Group, WFG, Southwestern Advantage, American Income Life, Globe
+  Life. Phrase blocklist: *uncapped commission*, *100% commission*, *base-appt*, *per
+  appointment*, *be your own boss*, *1099 contractor*, *make up to $X,XXX*. The log shows how
+  many posts were blocked for each source.
+- Filters out jobs that do not fit: pay under **$18/hr** (hourly pay only; an annual salary is
+  shown as listed), unpaid or commission-only posts, senior titles, full-time jobs, and jobs
   outside the NYC commute area (5 boroughs, nearby NJ, nearby NY, or remote with a New York link).
+- Filters by days he can work: **Monday, Thursday, Saturday, Sunday**. Hard reject when a post
+  asks for *full-time only*, *must have open availability*, or a fixed day range that excludes
+  his days (for example *Monday through Friday*, *mon-fri*, *m-f 9*, *Tuesday to Saturday*). A
+  post that mentions both full-time and part-time is kept.
 - Scores each job 0–100. It adds points for pay, NYC location, and words like *part-time*,
-  *weekend*, *Saturday/Sunday*, *flexible*, *student*, *no experience*, *entry level*.
-  Russian posts count too: *выходные*, *гибкий график*, *студент*, *без опыта*, *подработка*.
+  *weekend*, *Saturday/Sunday*, *flexible*, *student*, *no experience*, *entry level*, plus
+  stronger boosts for *weekend/Saturday/Sunday*, *flexible schedule*, *shift work*, *choose
+  your own shifts*, *per diem*, *event staff*, *catering*, *banquet*, *brand ambassador*,
+  *student worker*, *tutor*. Russian posts count too: *выходные*, *гибкий график*, *студент*,
+  *без опыта*, *подработка*. Posts with no day or schedule words stay in the list and get the
+  reason **"Days: confirm with employer"**.
 - Keeps the top **20** matches, sorted by score, then by newest date.
 - **Encrypts** the result with AES-GCM and writes only the locked file to `docs/jobs.json`.
   Plain job data is never written to `docs/` and never committed.
 
-Days he can work: **Monday, Thursday, Saturday, Sunday**. Job posts rarely name days, so the
-score uses the words above instead. A post that names a Monday–Friday schedule is skipped.
+Days he can work: **Monday, Thursday, Saturday, Sunday**. A post that clearly conflicts is
+skipped. Neutral posts with no day words stay, with the reason "Days: confirm with employer".
 
 The page has a passphrase gate, a search box, and a row of location chips:
 **All, Manhattan, Brooklyn, Queens, Bronx, Staten Island, New Jersey**.
@@ -39,6 +55,19 @@ Chips and search work together.
   `rusrek: list page ... returned HTTP 403 ... - skipped`, the source is marked `skipped` in
   `docs/jobs.json`, and the JSearch results still save normally.
 - rusrek posts often have no company name. Those show as **"RusRek poster"**.
+
+### Notes on NYC Jobs
+
+- No key, no card. The script calls `https://data.cityofnewyork.us/resource/kpav-sd4t.json`
+  with `$limit=1000` and `$where=full_time_part_time_indicator='P'`.
+- `posting_type` values of `Internal` are skipped. `External` rows are kept.
+- The dataset has **no apply URL field**. When a row has no real link field, the card links to
+  the NYC jobs search page: `https://www.nyc.gov/employment`.
+- Hourly rows use `salary_range_from` / `salary_range_to` and the $18/hr floor applies. Rows
+  with an annual or other salary are kept and the salary is shown as listed.
+- The borough is read from `work_location` text (Manhattan, Brooklyn, Queens, Bronx, Staten
+  Island). If no borough is named, the location is **New York, NY**; the script does not guess.
+- The whole source sits behind try/except so it never blocks JSearch.
 
 ## Files
 
@@ -142,6 +171,7 @@ clock reads 07. So it runs at 7:00 AM New York all year.
 ## Change the profile
 
 Edit the constants at the top of `fetch_jobs.py`: `PAY_FLOOR_HOURLY`, `MAX_JOBS`,
-`JSEARCH_QUERIES`, `RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`, `NYC_AREAS`, `NEARBY_NJ`,
-`NEARBY_NY`, `EXCLUDE_PHRASES`. Scoring and skip rules are in `evaluate()`.
+`JSEARCH_QUERIES`, `NYC_JOBS_LIMIT`, `RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`, `NYC_AREAS`,
+`NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`, `BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`.
+Scoring and skip rules are in `evaluate()`.
 Area chips are in `docs/app.js` (`AREAS`).

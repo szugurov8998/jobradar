@@ -1,5 +1,5 @@
 {
-  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text.",
+  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text. The nyc_jobs items use the NYC Open Data kpav-sd4t row shape. The fixture also includes MLM spam and full-time weekday-only rows that must be dropped.",
   "jsearch": [
     {
       "job_title": "Barista (Weekends)",
@@ -150,6 +150,66 @@
       "job_apply_link": "https://example.com/sample/apply/library-page",
       "job_posted_at_datetime_utc": "2026-12-21T13:00:00.000Z",
       "job_description": "Part-time library page for weekend shifts. Student-friendly, no experience needed, flexible scheduling."
+    },
+    {
+      "job_title": "Entry Level Sales Representative",
+      "employer_name": "Vector Marketing",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "PARTTIME",
+      "job_min_salary": 20,
+      "job_max_salary": 25,
+      "job_salary_currency": "USD",
+      "job_salary_period": "HOUR",
+      "job_apply_link": "https://example.com/sample/apply/vector-sales",
+      "job_posted_at_datetime_utc": "2026-12-22T08:00:00.000Z",
+      "job_description": "Part-time sales rep. Base-appt, per appointment, uncapped commission. Flexible weekend schedule, no experience needed."
+    },
+    {
+      "job_title": "Brand Promoter",
+      "employer_name": "Nova Promo Group",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "PARTTIME",
+      "job_min_salary": 30,
+      "job_max_salary": 45,
+      "job_salary_currency": "USD",
+      "job_salary_period": "HOUR",
+      "job_apply_link": "https://example.com/sample/apply/nova-promoter",
+      "job_posted_at_datetime_utc": "2026-12-22T08:30:00.000Z",
+      "job_description": "Part-time brand promoter. 100% commission, be your own boss. Work weekends, flexible schedule. Make up to $30,000 a year."
+    },
+    {
+      "job_title": "Museum Gallery Attendant",
+      "employer_name": "Harbor Museum",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "FULLTIME",
+      "job_min_salary": 19,
+      "job_max_salary": 20,
+      "job_salary_currency": "USD",
+      "job_salary_period": "HOUR",
+      "job_apply_link": "https://example.com/sample/apply/museum-attendant",
+      "job_posted_at_datetime_utc": "2026-12-21T10:00:00.000Z",
+      "job_description": "Full-time or part-time gallery attendant. Weekend and evening shifts available. No experience needed."
+    },
+    {
+      "job_title": "Front Desk Associate",
+      "employer_name": "Midtown Fitness Studio",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "PARTTIME",
+      "job_min_salary": 19,
+      "job_max_salary": 19,
+      "job_salary_currency": "USD",
+      "job_salary_period": "HOUR",
+      "job_apply_link": "https://example.com/sample/apply/front-desk",
+      "job_posted_at_datetime_utc": "2026-12-21T11:00:00.000Z",
+      "job_description": "Part-time front desk associate. Must have open availability. Flexible schedule."
     }
   ],
   "rusrek": [
@@ -208,6 +268,100 @@
       "date": "2026-12-19",
       "url": "https://example.com/sample/apply/rusrek-seller",
       "text": "Подработка, $16 в час."
+    }
+  ],
+  "nyc_jobs": [
+    {
+      "job_id": "900001",
+      "agency": "DEPT OF PARKS & RECREATION",
+      "posting_type": "External",
+      "business_title": "Recreation Center Assistant",
+      "civil_service_title": "RECREATION WORKER",
+      "career_level": "Entry-Level",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "19.5",
+      "salary_range_to": "21",
+      "salary_frequency": "Hourly",
+      "work_location": "830 Fifth Avenue, Manhattan",
+      "job_description": "Part-time recreation center assistant. Flexible schedule with weekend and Saturday shifts. No experience needed.",
+      "posting_date": "2026-12-20T00:00:00.000",
+      "post_until": "2027-01-15T00:00:00.000",
+      "recruitment_contact": "sample@example.com"
+    },
+    {
+      "job_id": "900002",
+      "agency": "DEPT OF HEALTH/MENTAL HYGIENE",
+      "posting_type": "External",
+      "business_title": "College Aide",
+      "civil_service_title": "COLLEGE AIDE (ALL CITY DEPTS)",
+      "career_level": "Student",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "16.5",
+      "salary_range_to": "17.5",
+      "salary_frequency": "Hourly",
+      "work_location": "42-09 28th Street",
+      "job_description": "Part-time college aide. Flexible schedule, weekend shifts.",
+      "posting_date": "2026-12-19T00:00:00.000"
+    },
+    {
+      "job_id": "900003",
+      "agency": "DEPT OF SANITATION",
+      "posting_type": "Internal",
+      "business_title": "Clerical Associate",
+      "civil_service_title": "CLERICAL ASSOCIATE",
+      "career_level": "Entry-Level",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "19",
+      "salary_range_to": "20",
+      "salary_frequency": "Hourly",
+      "work_location": "125 Worth Street, Manhattan",
+      "job_description": "Part-time clerical associate for internal city employees only. Flexible schedule.",
+      "posting_date": "2026-12-18T00:00:00.000"
+    },
+    {
+      "job_id": "900004",
+      "agency": "BROOKLYN PUBLIC LIBRARY",
+      "posting_type": "External",
+      "business_title": "Library Assistant (Part-Time)",
+      "civil_service_title": "LIBRARY ASSOCIATE",
+      "career_level": "Entry-Level",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "41600",
+      "salary_range_to": "43680",
+      "salary_frequency": "Annual",
+      "work_location": "10 Grand Army Plaza, Brooklyn",
+      "job_description": "Part-time library assistant for weekend shifts. Student-friendly. No experience required.",
+      "posting_date": "2026-12-18T00:00:00.000"
+    },
+    {
+      "job_id": "900005",
+      "agency": "DEPT OF TRANSPORTATION",
+      "posting_type": "External",
+      "business_title": "Part-Time Office Aide",
+      "civil_service_title": "CLERICAL ASSOCIATE",
+      "career_level": "Entry-Level",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "18",
+      "salary_range_to": "18",
+      "salary_frequency": "Hourly",
+      "work_location": "30-30 Thomson Ave L I City Qns",
+      "job_description": "Part-time office aide. Schedule is Tuesday to Saturday, 9am to 5pm. No experience needed.",
+      "posting_date": "2026-12-18T00:00:00.000"
+    },
+    {
+      "job_id": "900006",
+      "agency": "DEPT OF CITYWIDE ADMINISTRATIVE SERVICES",
+      "posting_type": "External",
+      "business_title": "Student Aide",
+      "civil_service_title": "COLLEGE AIDE (ALL CITY DEPTS)",
+      "career_level": "Student",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "18",
+      "salary_range_to": "19",
+      "salary_frequency": "Hourly",
+      "work_location": "1 Centre St., N.Y.",
+      "job_description": "Student aide for general office support. No experience required.",
+      "posting_date": "2026-12-17T00:00:00.000"
     }
   ]
 }
