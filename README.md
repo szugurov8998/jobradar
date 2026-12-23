@@ -99,8 +99,26 @@ The page has a passphrase gate, a search box, and a row of chips:
 Each source below was checked with one small request in December 2026. Counts show the jobs the
 endpoint returned for that test (Workday: matches for `searchText "intern New York"`, except
 Selective which uses `"New York"`; other ATS: jobs on the public board). Kept counts after the
-filters are lower and change daily. Workday request starts are spaced 1.2 seconds apart to avoid
-429 replies, and one request reads at most 20 results per company.
+filters are lower and change daily, and one request reads at most 20 results per company.
+
+**How the carrier fetch handles Workday rate limits:**
+- Workday sources run one at a time, **1.5 seconds apart**. Other boards (Greenhouse, Lever,
+  SmartRecruiters) still run in parallel.
+- Each Workday source gets up to **3 attempts**. A 403, 429, or 5xx reply waits **2 seconds**
+  before attempt 2 and **5 seconds** before attempt 3.
+- Workday requests send a Mac Chrome user agent, `Accept: application/json`,
+  `Accept-Language: en-US,en;q=0.9`, and `Origin` / `Referer` for
+  `https://{tenant}.wd{n}.myworkdayjobs.com/{site}`.
+- If all 3 attempts still fail with 403/429/5xx, one free public proxy attempt is made
+  (`api.allorigins.win/raw?url=...`, then `r.jina.ai/...`) with the Workday URL encoded. No
+  key, no card, no paid proxy. The Workday search endpoint needs a POST, so these GET proxies
+  usually fail (tested: allorigins returned 522 or a page with no JSON, r.jina.ai got HTTP 400
+  from Workday). A failed proxy does not retry; the source is skipped and the direct HTTP code
+  is logged.
+- The workflow log has one line per source:
+  `source: Carrier: Travelers | status=ok | http=200 | route=direct | raw=20 | kept=1 | blocked=0`.
+  `route` is `direct` or `proxy` (and the proxy name when it works). Skipped sources show
+  `status=skipped` with the HTTP code.
 
 | Company | ATS | Endpoint | Test count |
 | --- | --- | --- | --- |
