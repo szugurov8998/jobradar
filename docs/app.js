@@ -6,6 +6,7 @@
 
   // Area chips. Words are matched against the lowercased location text.
   var AREAS = [
+    { id: "insurance", label: "Insurance", tag: "insurance" },
     { id: "all", label: "All" },
     {
       id: "manhattan", label: "Manhattan",
@@ -215,6 +216,7 @@
 
   function areaMatches(job, area) {
     if (area.id === "all") return true;
+    if (area.tag) return job.tag === area.tag;
     var loc = (job.location || "").toLowerCase();
     if (area.words && area.words.some(function (w) { return loc.indexOf(w) !== -1; })) return true;
     return !!(area.pattern && area.pattern.test(loc));
@@ -251,6 +253,7 @@
     var bottom = el("div", "card-bottom");
     bottom.appendChild(el("span", "meta", formatPosted(job.posted_date)));
     bottom.appendChild(el("span", "tag", job.source || "Source"));
+    if (job.tag === "insurance") bottom.appendChild(el("span", "tag insurance", "Insurance"));
     if (job.sample) bottom.appendChild(el("span", "tag sample", "sample"));
 
     var apply = el("a", "apply", "Apply ↗");
