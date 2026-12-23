@@ -22,6 +22,7 @@ To add or refresh a source:
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import threading
 import time
@@ -58,6 +59,18 @@ WORKDAY_MAX_ATTEMPTS = 3
 WORKDAY_RETRY_DELAYS = (2.0, 5.0)
 # Free public proxy fallback timeout. Only used when direct retries fail.
 WORKDAY_PROXY_TIMEOUT = 8
+
+# Workday blocks cloud (GitHub Actions) IPs with HTTP 429 on every attempt.
+# Workday sources stay in the list for local runs, and are skipped in the cloud.
+LOCAL_ONLY_SKIP_MESSAGE = "skipped: Workday blocks cloud IPs, use local mode"
+
+
+def is_cloud_run() -> bool:
+    return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+
+
+def local_only_skipped(source: dict) -> bool:
+    return bool(source.get("local_only")) and is_cloud_run()
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -133,6 +146,11 @@ CARRIER_SOURCES = [
     {"key": "gallagher", "company": "Arthur J. Gallagher", "ats": "smartrecruiters", "company_id": "arthurjgallagherco"},
     {"key": "farmers", "company": "Farmers Insurance", "ats": "smartrecruiters", "company_id": "FarmersInsurance15"},
 ]
+
+# Mark every Workday source as local only. Cloud runs skip these sources.
+for _carrier_source in CARRIER_SOURCES:
+    if _carrier_source["ats"] == "workday":
+        _carrier_source["local_only"] = True
 
 # Checked and left out on purpose. Kept here for the README table.
 SKIPPED_SOURCES = [
@@ -505,6 +523,10 @@ def _smartrecruiters_jobs(source: dict) -> list[dict]:
 def fetch_carrier_source(source: dict) -> list[dict] | None:
     """Fetch one carrier/broker source. Never raises; returns None on failure."""
     label = f"Carrier: {source['company']}"
+    if local_only_skipped(source):
+        _set_source_meta(label, status="skipped", http_code=None, route="local")
+        log.warning("%s: %s", label, LOCAL_ONLY_SKIP_MESSAGE)
+        return None
     _set_source_meta(label, status="skipped", http_code=None, route="direct")
     try:
         ats = source["ats"]
