@@ -9,6 +9,8 @@ Sources:
     JSearch (RapidAPI, /search-v2)   needs RAPIDAPI_KEY
     NYC Jobs (NYC Open Data, Socrata) no key, part-time postings
     rusrek.com (public HTML pages)   no key, read gently with a browser user agent
+    Carrier and broker career sites (Workday, Greenhouse, Lever, SmartRecruiters)
+                                     no key, public JSON feeds in jobradar_careers.py
 
 Output: docs/jobs.json, an AES-GCM encrypted envelope. docs/index.html asks
 for the passphrase and decrypts it in the browser. Plain job data is never
@@ -28,6 +30,8 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -35,6 +39,12 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from jobradar_careers import (
+    CARRIER_MAX_JOBS_PER_COMPANY,
+    CARRIER_SOURCES,
+    fetch_carrier_source,
+    normalize_carrier_item,
+)
 from jobradar_common import (
     DOCS_FILE,
     ENVELOPE_FORMAT,
@@ -43,6 +53,7 @@ from jobradar_common import (
     MOCK_PASSPHRASE,
     NY_TZ,
     PASSPHRASE_ENV,
+    PAY_FLOOR_ANNUAL,
     PAY_FLOOR_HOURLY,
     PBKDF2_ITERATIONS,
     REQUEST_TIMEOUT,
@@ -174,9 +185,12 @@ ROLE_DROP_TITLE_RE = re.compile(
 JUNIOR_ANALYST_RE = re.compile(r"\bjunior\s+analyst\b", re.I)
 ROLE_EXTRA_DROP_TITLE_RE = re.compile(
     r"\b(?:warehouse|driver|babysitter|nanny|caregiver|pet|dishwasher|barista|"
-    r"server|cook|cleaner|brand\s+ambassador)\b",
+    r"server|cook|cleaner|brand\s+ambassador|animal\s+care|wine|cellar|closer)\b",
     re.I,
 )
+CARRIER_BOOST = 15
+# Career-site jobs get this reason after the Internship / Entry level reason.
+CARRIER_REASON = "Carrier site"
 NO_EXPERIENCE_RE = re.compile(
     r"\b(no experience|no prior experience|will train|training provided|no experience needed|no experience required)\b"
     r"|без опыта|опыт не требуется|не требуется опыт",
@@ -277,6 +291,7 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     insurance = insurance_signal(title)
     insurance_post = insurance is not None
     role_kind = role_title_kind(title)
+    is_carrier = str(job.get("source") or "") == "carrier"
 
     # Hard blocklist: MLM and commission spam. Drop before scoring.
     if BLOCKED_COMPANY_RE.search(company) or BLOCKED_PHRASE_RE.search(f"{title} {text}"):
@@ -302,14 +317,20 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     if kind is None:
         return None, [], "not in the NYC commute area"
 
-    listed = job["pay_min_h"] is not None or job["pay_max_h"] is not None
-    low = min(v for v in (job["pay_min_h"], job["pay_max_h"]) if v is not None) if listed else None
+    listed = job.get("pay_min_h") is not None or job.get("pay_max_h") is not None
+    low = min(v for v in (job.get("pay_min_h"), job.get("pay_max_h")) if v is not None) if listed else None
     pay_period = str(job.get("pay_period") or "").lower()
-    # Insurance roles may list an annual salary. The hourly floor drops only
-    # clearly hourly pay. Other posts keep the old floor rule.
-    hourly_floor_applies = not insurance_post or pay_period in ("", "hour", "hourly")
-    if listed and low < PAY_FLOOR_HOURLY and hourly_floor_applies:
-        return None, [], f"pay below ${PAY_FLOOR_HOURLY:.0f}/hr floor"
+    # Annual pay gets its own $38,000 floor. The $18/hr floor applies only to
+    # hourly pay, and insurance jobs keep the hourly floor when pay is hourly.
+    annual_vals = [v for v in (job.get("pay_annual_min"), job.get("pay_annual_max")) if v is not None]
+    if not annual_vals and listed and pay_period in ("year", "annual", "yearly"):
+        annual_vals = [low * 2080.0]
+    if annual_vals and min(annual_vals) < PAY_FLOOR_ANNUAL:
+        return None, [], f"annual pay below ${PAY_FLOOR_ANNUAL:,.0f} floor"
+    if listed and not annual_vals and low < PAY_FLOOR_HOURLY:
+        hourly_floor_applies = not insurance_post or pay_period in ("", "hour", "hourly")
+        if hourly_floor_applies:
+            return None, [], f"pay below ${PAY_FLOOR_HOURLY:.0f}/hr floor"
 
     pay_text = job.get("pay_text") or None
     has_part_time = bool(PART_TIME_RE.search(hay)) or "part" in employment
@@ -326,8 +347,9 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     day_range_conflict = conflicting_day_range(hay)
     weekday_only = bool(WEEKDAY_ONLY_RE.search(hay))
 
-    # Insurance roles are often full-time: skip the part-time and day checks.
-    if not insurance_post:
+    # Insurance and career-site roles are often full-time: skip the part-time
+    # and day checks. Title, location, senior, pay, and spam rules still apply.
+    if not insurance_post and not is_carrier:
         # Hard day conflicts: full-time only, open availability, and schedules
         # that exclude his days (Monday-Friday, m-f, Tuesday-Saturday, similar).
         if FULL_TIME_ONLY_RE.search(hay):
@@ -349,6 +371,11 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     reasons.append(role_kind)
     if is_intern:
         score += 5
+
+    # Career-site jobs get a small boost so carriers rank above aggregator hits.
+    if is_carrier:
+        score += CARRIER_BOOST
+        reasons.append(CARRIER_REASON)
 
     # Insurance career roles get a big boost and the next match reason.
     if insurance_post:
@@ -423,7 +450,9 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
         if len(reasons) > 4:
             reasons = reasons[:4]
         # Put it near the front: the card shows the first two reasons.
-        reasons.insert(1 if reasons else 0, "Days: confirm with employer")
+        # Keep "Carrier site" as the second reason for career-site jobs.
+        insert_at = 2 if is_carrier and len(reasons) >= 2 else (1 if reasons else 0)
+        reasons.insert(insert_at, "Days: confirm with employer")
 
     score = max(0, min(100, score))
     return score, reasons[:5], ""
@@ -447,6 +476,11 @@ def dedupe_key(job: dict) -> str:
 
 def dedupe_better(new: dict, old: dict) -> bool:
     """True when `new` should replace `old` for the same dedupe key."""
+    # When a carrier site and an aggregator list the same job, keep the carrier.
+    new_carrier = str(new.get("source") or "").startswith("Carrier: ")
+    old_carrier = str(old.get("source") or "").startswith("Carrier: ")
+    if new_carrier != old_carrier:
+        return new_carrier
     new_pay = new["pay"] is not None
     old_pay = old["pay"] is not None
     if new_pay != old_pay:
@@ -502,6 +536,8 @@ def build_output(groups: list[tuple[str, list[dict] | None]], is_sample: bool, m
             continue
         kept = 0
         blocked = 0
+        is_carrier_group = label.startswith("Carrier: ")
+        candidates: list[tuple[int, list[str], dict]] = []
         for job in jobs:
             score, reasons, skip = evaluate(job)
             if score is None:
@@ -511,6 +547,14 @@ def build_output(groups: list[tuple[str, list[dict] | None]], is_sample: bool, m
                 else:
                     log.info("skip [%s] %r at %r: %s", label, job["title"], job["company"], skip)
                 continue
+            candidates.append((score, reasons, job))
+        if is_carrier_group and len(candidates) > CARRIER_MAX_JOBS_PER_COMPANY:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            log.info("cap [%s]: kept top %d of %d matches (max %d per company)",
+                     label, CARRIER_MAX_JOBS_PER_COMPANY, len(candidates),
+                     CARRIER_MAX_JOBS_PER_COMPANY)
+            candidates = candidates[:CARRIER_MAX_JOBS_PER_COMPANY]
+        for score, reasons, job in candidates:
             kept += 1
             tag = "insurance" if insurance_signal(job["title"]) else None
             scored.append({
@@ -630,7 +674,54 @@ def load_mock_groups() -> list[tuple[str, list[dict] | None]]:
                     kept_items.append(item)
             items = kept_items
         groups.append((label, [dict(normalizer(item), sample=True) for item in items]))
+
+    # Carrier and broker career sites. Each source is its own group, so the
+    # label shows as "Carrier: <company>" and the 10-per-company cap applies.
+    carrier_raw = raw.get("carriers") or {}
+    for source in CARRIER_SOURCES:
+        label = f"Carrier: {source['company']}"
+        if source["key"] not in carrier_raw:
+            groups.append((label, []))
+            continue
+        items = carrier_raw.get(source["key"])
+        if items is None:
+            # A null fixture entry simulates a failed source.
+            groups.append((label, None))
+            continue
+        normalized = [
+            dict(normalize_carrier_item(source, item), sample=True)
+            for item in items if isinstance(item, dict)
+        ]
+        groups.append((label, normalized))
     return groups
+
+
+LIVE_WORKERS = 10
+
+
+def fetch_live_groups() -> list[tuple[str, list[dict] | None]]:
+    """Run every live source in parallel. A failed source returns None and logs."""
+    tasks: list[tuple[str, Callable[[], list[dict] | None]]] = [
+        ("JSearch", fetch_jsearch),
+        ("NYC Jobs", fetch_nyc_jobs),
+        ("RusRek", fetch_rusrek),
+    ]
+    for source in CARRIER_SOURCES:
+        tasks.append((
+            f"Carrier: {source['company']}",
+            lambda src=source: fetch_carrier_source(src),
+        ))
+
+    def run(task: tuple[str, Callable[[], list[dict] | None]]):
+        label, fn = task
+        try:
+            return label, fn()
+        except Exception as exc:  # noqa: BLE001 - one bad source must not stop the run
+            log.warning("%s: source failed: %s - skipped", label, exc)
+            return label, None
+
+    with ThreadPoolExecutor(max_workers=LIVE_WORKERS) as ex:
+        return list(ex.map(run, tasks))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -661,11 +752,7 @@ def main(argv: list[str] | None = None) -> int:
                       "docs/jobs.json was not changed.", PASSPHRASE_ENV)
             return 1
         is_sample = False
-        groups = [
-            ("JSearch", fetch_jsearch()),
-            ("NYC Jobs", fetch_nyc_jobs()),
-            ("RusRek", fetch_rusrek()),
-        ]
+        groups = fetch_live_groups()
         if all(jobs is None for _, jobs in groups):
             log.error("No source could run. Set RAPIDAPI_KEY in env or .env. "
                       "docs/jobs.json was not changed.")
