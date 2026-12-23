@@ -30,19 +30,40 @@ from jobradar_common import (
 # Profile settings (edit here to change the search)
 # ---------------------------------------------------------------------------
 
-JSEARCH_QUERIES = [
-    "part time student jobs in New York, NY",
-    "weekend part time jobs in New York, NY",
+# JSearch rotation: 4 carrier queries + 1 insurance query per run (5 calls).
+# The two carrier forms for every company are saved. The list runs all
+# "intern New York" forms first, then all "underwriting OR claims New York"
+# forms, 4 places per day, so each carrier gets one form about every 6-7 runs
+# and both forms every 13 runs. The insurance slot rotates through 4 queries.
+JSEARCH_INSURANCE_QUERIES = [
     "claims assistant New York",
     "underwriting assistant New York",
     "insurance agency customer service representative New York",
     "insurance intern New York",
 ]
-# The free JSearch plan allows 200 calls a month. One run makes at most this
-# many calls; when there are more saved queries, one is skipped in daily rotation.
 
+JSEARCH_CARRIER_NAMES = [
+    "Travelers", "Chubb", "The Hartford", "AIG", "MetLife",
+    "New York Life", "Prudential", "MassMutual", "Guardian", "Zurich",
+    "Allianz", "Nationwide", "CNA", "Markel", "Everest",
+    "W.R. Berkley", "Arch", "Starr", "Munich Re", "Swiss Re",
+    "Hiscox", "Marsh", "Aon", "WTW", "Gallagher",
+]
+
+JSEARCH_CARRIER_QUERIES = [
+    f"{name} intern New York" for name in JSEARCH_CARRIER_NAMES
+] + [
+    f"{name} underwriting OR claims New York" for name in JSEARCH_CARRIER_NAMES
+]
+
+# The free JSearch plan allows 200 calls a month. One run makes 5 calls.
 
 JSEARCH_MAX_CALLS = 5
+JSEARCH_CARRIER_CALLS_PER_RUN = 4
+
+# All saved queries in the cloud rotation (50 carrier + 4 insurance).
+JSEARCH_QUERIES = JSEARCH_CARRIER_QUERIES + JSEARCH_INSURANCE_QUERIES
+JSEARCH_CARRIER_QUERY_SET = frozenset(JSEARCH_CARRIER_QUERIES)
 
 # rusrek.com: work listings ("Работа – требуются"). No key, no login, no cookies.
 
@@ -126,6 +147,7 @@ def _base_job(**kw) -> dict:
         "pay_annual_min": None, "pay_annual_max": None,
         "pay_text": None, "pay_period": "",
         "text": "", "employment": "", "sample": False,
+        "carrier_search": False,
         **kw,
     }
 
@@ -178,6 +200,7 @@ def normalize_jsearch(raw: dict) -> dict:
         pay_text=pay_text,
         text=text,
         employment=str(raw.get("job_employment_type") or ""),
+        carrier_search=bool(raw.get("carrier_search")),
     )
 
 
@@ -479,13 +502,16 @@ def parse_rusrek_detail(html: str, url: str, fallback_title: str = "") -> dict |
 # ---------------------------------------------------------------------------
 
 def select_jsearch_queries(now: dt.datetime | None = None) -> list[str]:
-    """Return at most JSEARCH_MAX_CALLS queries; rotate the skipped one daily."""
-    queries = list(JSEARCH_QUERIES)
-    if len(queries) <= JSEARCH_MAX_CALLS:
-        return queries
+    """Return 5 queries for one run: next 4 carrier queries plus 1 insurance query."""
     now = now or dt.datetime.now(NY_TZ)
-    skipped = now.date().toordinal() % len(queries)
-    return [q for i, q in enumerate(queries) if i != skipped]
+    day = now.date().toordinal()
+    start = (day * JSEARCH_CARRIER_CALLS_PER_RUN) % len(JSEARCH_CARRIER_QUERIES)
+    carrier_queries = [
+        JSEARCH_CARRIER_QUERIES[(start + i) % len(JSEARCH_CARRIER_QUERIES)]
+        for i in range(JSEARCH_CARRIER_CALLS_PER_RUN)
+    ]
+    insurance_query = JSEARCH_INSURANCE_QUERIES[day % len(JSEARCH_INSURANCE_QUERIES)]
+    return carrier_queries + [insurance_query]
 
 
 def fetch_jsearch() -> list[dict] | None:
@@ -518,8 +544,16 @@ def fetch_jsearch() -> list[dict] | None:
                 log.warning("jsearch: response for %r has no data.jobs list - skipped", query)
                 continue
             ok += 1
-            jobs.extend(normalize_jsearch(item) for item in items if isinstance(item, dict))
-            log.info("jsearch: %d raw jobs for %r", len(items), query)
+            is_carrier_query = query in JSEARCH_CARRIER_QUERY_SET
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                job = normalize_jsearch(item)
+                if is_carrier_query:
+                    job["carrier_search"] = True
+                jobs.append(job)
+            log.info("jsearch: %d raw jobs for %r%s", len(items), query,
+                     " [carrier search]" if is_carrier_query else "")
         except Exception as exc:  # noqa: BLE001 - keep other sources working
             log.warning("jsearch: query %r failed: %s", query, exc)
     return jobs if ok else None
