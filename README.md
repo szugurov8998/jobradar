@@ -1,2 +1,127 @@
-# jobradar
-JobRadar: a passphrase-locked list of part-time and student-friendly NYC jobs. Static GitHub Pages site; data is AES-GCM encrypted.
+# JobRadar
+
+A private, one-page job list for **Shohjahon Zugurov** (college student, class of 2029, NYC area).
+Every morning it shows a short ranked list of part-time / student-friendly jobs in New York City
+that fit his profile. It is a static site with no build step and no paid tools.
+
+## What it does
+
+- Fetches jobs from two free APIs: **JSearch** (RapidAPI) and **The Muse**.
+- Normalizes every listing to one shape, dedupes by company + title + location.
+- Filters out jobs that do not fit: pay under **$18/hr** (when pay is listed), unpaid or
+  commission-only posts, senior titles, full-time jobs, Monday–Friday-only jobs, and jobs
+  outside the NYC commute area (5 boroughs, nearby NJ, nearby NY, or remote with a New York link).
+- Scores each job 0–100. It adds points for pay, NYC location, and words like *part-time*,
+  *weekend*, *Saturday/Sunday*, *flexible*, *student*, *no experience*, *entry level*.
+- Keeps the top **20** matches, sorted by score, then by newest date.
+- **Encrypts** the result with AES-GCM and writes only the locked file to `docs/jobs.json`.
+  Plain job data is never written to `docs/` and never committed.
+
+Days he can work: **Monday, Thursday, Saturday, Sunday**. Job posts rarely name days, so the
+score uses the words above instead. A post that names a Monday–Friday schedule is skipped.
+
+The page has a passphrase gate, a search box, and a row of location chips:
+**All, Manhattan, Brooklyn, Queens, Bronx, Staten Island, New Jersey**.
+Chips and search work together.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `fetch_jobs.py` | Fetch, normalize, filter, score, encrypt, write `docs/jobs.json` |
+| `fixtures/mock_jobs.json` | Invented test listings in each API's raw shape (test only) |
+| `docs/index.html`, `docs/app.js`, `docs/styles.css`, `docs/icon.svg` | The static mobile page and passphrase gate |
+| `docs/jobs.json` | Encrypted output (currently sample data, marked `"sample": true` inside) |
+| `.github/workflows/fetch.yml` | Daily run at 7:00 AM New York time + manual run |
+| `requirements.txt` | `requests` and `cryptography` |
+| `.env.example` | Copy to `.env` for local runs (`.env` is gitignored) |
+
+## The passphrase lock
+
+- `fetch_jobs.py` takes the passphrase from the `JOBRADAR_PASSPHRASE` env var (repo secret in
+  GitHub). It derives a key with **PBKDF2-SHA256** (250,000 iterations) from the passphrase and
+  a random 16-byte salt. It encrypts the job list with **AES-GCM** (256-bit) and a random 12-byte
+  IV. Salt, IV, iteration count, and ciphertext go in `docs/jobs.json`.
+- `docs/index.html` asks for the passphrase, derives the same key in the browser with WebCrypto,
+  decrypts `docs/jobs.json`, and shows the cards. A wrong passphrase shows
+  **"Wrong passphrase. Check it and try again."** No CDN is used, and the page works offline
+  after it loads (WebCrypto needs `https://` or `http://localhost`).
+- Mock runs (`--mock`) use the fixed local passphrase **`jobradar-sample-pass`** when
+  `JOBRADAR_PASSPHRASE` is empty. It only protects sample data, never real data.
+- If the passphrase is lost, pick a new one, save it as the `JOBRADAR_PASSPHRASE` secret, and run
+  the workflow again. The old file cannot be read without the old passphrase.
+- The repo is public, so the script and the page are visible to anyone. Only the job list is
+  encrypted. Use a passphrase that is not easy to guess.
+
+## Test locally with sample data
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+python fetch_jobs.py --mock      # writes encrypted docs/jobs.json with sample data
+python -m http.server 8000 -d docs
+# open http://localhost:8000 and enter: jobradar-sample-pass
+```
+
+Do not open the page with `file://`; the browser needs `http://localhost` or `https://`
+for WebCrypto. `--mock` marks the data `"sample": true` inside, so the page shows a yellow
+"Sample data" banner. The first live run replaces it with real listings. If a key is missing,
+that source is skipped and logged. If no source can run, or `JOBRADAR_PASSPHRASE` is missing in a
+live run, the script exits with an error and does not overwrite `docs/jobs.json`.
+
+## Keys and secrets (free, no card)
+
+Add these three repository secrets: repo → **Settings → Secrets and variables → Actions →
+New repository secret**.
+
+| Secret | What it is | Where to get it |
+| --- | --- | --- |
+| `RAPIDAPI_KEY` | JSearch API key | rapidapi.com → JSearch → Basic (free) plan → copy the API key |
+| `THEMUSE_KEY` | The Muse API key | themuse.com/developers/api/v2 → register a free app |
+| `JOBRADAR_PASSPHRASE` | Passphrase that locks `docs/jobs.json` | You choose it. Put your own value here, for example `JOBRADAR_PASSPHRASE=<your passphrase>` |
+
+For local testing, put the same names in `.env` (copy `.env.example`). Adzuna is not used.
+
+## GitHub setup: private first, then public
+
+The one-commit repo is in the `jobradar/` folder. It has no plaintext job data.
+The plan: keep the repo private until the first real run is checked, then make it public so
+GitHub Pages can serve it for free.
+
+1. On GitHub, create a new **private** repo named `jobradar` under `szugurov8998`. Do not add a
+   README or .gitignore (the repo already has them).
+2. Push the prepared repo:
+
+   ```bash
+   cd jobradar
+   git remote add origin https://github.com/szugurov8998/jobradar.git
+   git push -u origin main
+   ```
+
+3. Add the three secrets from the table above.
+4. Actions → **Fetch jobs** → **Run workflow**. Check the run log. Missing keys show as
+   `source skipped`. On success the workflow commits the new encrypted `docs/jobs.json`.
+5. Check the run log for errors, then make the repo **public**: Settings → General → scroll to
+   Danger Zone → Change visibility → Public. Secrets stay hidden, and the history has no plain
+   job data.
+6. Turn on Pages: Settings → **Pages** → Source: **Deploy from a branch** → Branch: `main`,
+   folder `/docs` → Save. The site is at `https://szugurov8998.github.io/jobradar/`.
+7. Open that URL on a phone and enter the passphrase. After that the daily workflow keeps the
+   list fresh, and GitHub Pages serves the new file automatically.
+
+The first commit has sample data locked with the mock passphrase. Run step 4 once to replace it
+with real, encrypted data before you share the link or the passphrase.
+
+### Schedule note
+
+GitHub Actions cron uses **UTC**. 7:00 AM New York is 11:00 UTC in summer (EDT) and 12:00 UTC in
+winter (EST). The workflow triggers at both hours and a first step exits unless the New York
+clock reads 07. So it runs at 7:00 AM New York all year.
+
+## Change the profile
+
+Edit the constants at the top of `fetch_jobs.py`: `PAY_FLOOR_HOURLY`, `MAX_JOBS`,
+`JSEARCH_QUERIES`, `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`.
+Scoring and skip rules are in `evaluate()`. Area chips are in `docs/app.js` (`AREAS`).

@@ -1,0 +1,68 @@
+name: Fetch jobs
+
+# Schedule note: GitHub Actions cron always uses UTC.
+# 7:00 AM in New York is 11:00 UTC in summer (EDT) and 12:00 UTC in winter (EST).
+# We run at both hours, and the first step skips the run unless the New York
+# clock says 7 AM. So the job runs at 7:00 America/New_York all year.
+on:
+  schedule:
+    - cron: "0 11 * * *"
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-jobs
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the New York time (scheduled runs only)
+        id: timecheck
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            hour=$(TZ=America/New_York date +%H)
+            if [ "$hour" != "07" ]; then
+              echo "New York hour is $hour, not 07. Skip this run."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.timecheck.outputs.run == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.timecheck.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.timecheck.outputs.run == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Fetch, score, encrypt, and write docs/jobs.json
+        if: steps.timecheck.outputs.run == 'true'
+        env:
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          THEMUSE_KEY: ${{ secrets.THEMUSE_KEY }}
+          JOBRADAR_PASSPHRASE: ${{ secrets.JOBRADAR_PASSPHRASE }}
+        run: python fetch_jobs.py
+
+      - name: Commit updated docs/jobs.json (encrypted)
+        if: steps.timecheck.outputs.run == 'true'
+        run: |
+          if git diff --quiet -- docs/jobs.json; then
+            echo "No changes to docs/jobs.json"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/jobs.json
+          git commit -m "Update encrypted jobs.json ($(TZ=America/New_York date +%Y-%m-%d))"
+          git push

@@ -1,0 +1,24 @@
+# Local secrets (never commit)
+.env
+.env.*
+!.env.example
+
+# Plain job data must never be committed. Only the encrypted docs/jobs.json
+# goes in the repo. These patterns catch decrypted copies made for debugging.
+*.plain.json
+docs/jobs.plain.json
+docs/*.plain.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# OS and logs
+.DS_Store
+Thumbs.db
+*.log
+docs/jobs.json.tmp

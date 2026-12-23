@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5f1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>JobRadar</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Passphrase gate. The job data is encrypted; nothing loads until it is unlocked. -->
+  <section id="gate" class="gate wrap" aria-labelledby="gate-title">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <h1 id="gate-title">JobRadar</h1>
+    </div>
+    <p class="sub">Private job list. Enter the passphrase to open it.</p>
+    <form id="gate-form" class="gate-form" novalidate>
+      <label for="passphrase">Passphrase</label>
+      <input id="passphrase" name="passphrase" type="password"
+             autocomplete="current-password" autocapitalize="off" autocorrect="off"
+             spellcheck="false" enterkeyhint="go" autofocus>
+      <button type="submit" id="gate-btn" class="btn">Open list</button>
+    </form>
+    <p id="gate-error" class="gate-error" role="alert" hidden></p>
+    <noscript>
+      <p class="gate-error">JobRadar needs JavaScript to open the lock and show the list.</p>
+    </noscript>
+    <p class="gate-note">The job data in <code>jobs.json</code> is locked with AES-GCM.
+      It opens in this browser only when the passphrase is correct.</p>
+  </section>
+
+  <div id="app" hidden>
+    <header class="header">
+      <div class="wrap">
+        <div class="brand">
+          <img src="icon.svg" alt="" width="28" height="28">
+          <h1>JobRadar</h1>
+        </div>
+        <p class="sub">Part-time and student-friendly jobs in NYC. Private list for Shohjahon.</p>
+        <p class="refresh" id="refresh"></p>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div id="sample-banner" class="banner" hidden>
+        <strong>Sample data.</strong> These are made-up test jobs, not real listings.
+        The first live workflow run replaces them.
+      </div>
+
+      <div class="controls">
+        <label class="sr-only" for="search">Search jobs</label>
+        <input id="search" type="search" placeholder="Search title, company, place…" autocomplete="off" inputmode="search">
+        <nav class="chips" id="chips" aria-label="Filter by area"></nav>
+        <p class="count" id="count"></p>
+      </div>
+
+      <p class="empty" id="empty" hidden></p>
+      <section id="jobs" class="jobs" aria-live="polite"></section>
+
+      <footer class="footer">
+        <p>Pay floor: $18/hr. Commission-only and unpaid listings are removed.</p>
+        <p>Apply links open the original posting in a new tab.</p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
