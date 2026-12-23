@@ -30,11 +30,13 @@ from jobradar_common import (
 # Profile settings (edit here to change the search)
 # ---------------------------------------------------------------------------
 
-# JSearch rotation: 4 carrier queries + 1 insurance query per run (5 calls).
-# The two carrier forms for every company are saved. The list runs all
-# "intern New York" forms first, then all "underwriting OR claims New York"
-# forms, 4 places per day, so each carrier gets one form about every 6-7 runs
-# and both forms every 13 runs. The insurance slot rotates through 4 queries.
+# JSearch rotation: 5 calls per run. Even New York dates use 4 carrier
+# queries + 1 insurance query. Odd New York dates use 3 carrier queries +
+# 1 insurance query + the part-time student query. The carrier cursor moves
+# by the number of carrier calls used (4 or 3), so every carrier query still
+# rotates in order and the student query does not move the cursor. The list
+# runs all "intern New York" forms first, then all "underwriting OR claims
+# New York" forms. The insurance slot rotates through 4 queries.
 JSEARCH_INSURANCE_QUERIES = [
     "claims assistant New York",
     "underwriting assistant New York",
@@ -56,13 +58,22 @@ JSEARCH_CARRIER_QUERIES = [
     f"{name} underwriting OR claims New York" for name in JSEARCH_CARRIER_NAMES
 ]
 
+# General student query, used on odd New York dates. It does not move the
+# carrier cursor. The old weekend query is not in the 5-call rotation.
+JSEARCH_STUDENT_QUERY = "part time student jobs in New York, NY"
+
 # The free JSearch plan allows 200 calls a month. One run makes 5 calls.
 
 JSEARCH_MAX_CALLS = 5
 JSEARCH_CARRIER_CALLS_PER_RUN = 4
+# Cursor anchor: this date starts at the same carrier index the old 4-per-day
+# formula gave it, so the move to 3/4 alternating does not jump the cursor.
+JSEARCH_CARRIER_CURSOR_EPOCH = dt.date(2026, 12, 24)
 
-# All saved queries in the cloud rotation (50 carrier + 4 insurance).
-JSEARCH_QUERIES = JSEARCH_CARRIER_QUERIES + JSEARCH_INSURANCE_QUERIES
+# All saved queries in the cloud rotation (50 carrier + 4 insurance + 1 student).
+JSEARCH_QUERIES = (
+    JSEARCH_CARRIER_QUERIES + JSEARCH_INSURANCE_QUERIES + [JSEARCH_STUDENT_QUERY]
+)
 JSEARCH_CARRIER_QUERY_SET = frozenset(JSEARCH_CARRIER_QUERIES)
 
 # rusrek.com: work listings ("Работа – требуются"). No key, no login, no cookies.
@@ -501,17 +512,47 @@ def parse_rusrek_detail(html: str, url: str, fallback_title: str = "") -> dict |
 # Live fetchers. Each returns a list of normalized jobs, or None when skipped.
 # ---------------------------------------------------------------------------
 
+def _carrier_cursor_index(date: dt.date) -> int:
+    """Return the next carrier query index for a New York date.
+
+    Odd dates use 3 carrier queries, even dates use 4. The cursor moves by the
+    number used, so the 50 carrier queries run in order without gaps.
+    """
+    epoch = JSEARCH_CARRIER_CURSOR_EPOCH
+    base = (epoch.toordinal() * JSEARCH_CARRIER_CALLS_PER_RUN) % len(JSEARCH_CARRIER_QUERIES)
+    total = 0
+    day = epoch
+    if date >= epoch:
+        while day < date:
+            total += 3 if day.day % 2 == 1 else JSEARCH_CARRIER_CALLS_PER_RUN
+            day += dt.timedelta(days=1)
+    else:
+        while day > date:
+            day -= dt.timedelta(days=1)
+            total -= 3 if day.day % 2 == 1 else JSEARCH_CARRIER_CALLS_PER_RUN
+    return (base + total) % len(JSEARCH_CARRIER_QUERIES)
+
+
 def select_jsearch_queries(now: dt.datetime | None = None) -> list[str]:
-    """Return 5 queries for one run: next 4 carrier queries plus 1 insurance query."""
+    """Return 5 queries for one run.
+
+    Even New York dates: 4 carrier queries + 1 insurance query.
+    Odd New York dates: 3 carrier queries + 1 insurance query + student query.
+    """
     now = now or dt.datetime.now(NY_TZ)
-    day = now.date().toordinal()
-    start = (day * JSEARCH_CARRIER_CALLS_PER_RUN) % len(JSEARCH_CARRIER_QUERIES)
+    date = now.date()
+    is_odd = date.day % 2 == 1
+    carrier_calls = JSEARCH_CARRIER_CALLS_PER_RUN - 1 if is_odd else JSEARCH_CARRIER_CALLS_PER_RUN
+    start = _carrier_cursor_index(date)
     carrier_queries = [
         JSEARCH_CARRIER_QUERIES[(start + i) % len(JSEARCH_CARRIER_QUERIES)]
-        for i in range(JSEARCH_CARRIER_CALLS_PER_RUN)
+        for i in range(carrier_calls)
     ]
-    insurance_query = JSEARCH_INSURANCE_QUERIES[day % len(JSEARCH_INSURANCE_QUERIES)]
-    return carrier_queries + [insurance_query]
+    insurance_query = JSEARCH_INSURANCE_QUERIES[date.toordinal() % len(JSEARCH_INSURANCE_QUERIES)]
+    queries = carrier_queries + [insurance_query]
+    if is_odd:
+        queries.append(JSEARCH_STUDENT_QUERY)
+    return queries
 
 
 def fetch_jsearch() -> list[dict] | None:
