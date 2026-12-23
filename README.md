@@ -398,7 +398,8 @@ Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `PAY_FLOOR_ANNUA
 Filter constants are at the top of `fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`,
 `EXCLUDE_PHRASES`, `BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`,
 `INSURANCE_TITLE_RE`, `INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`,
-`ROLE_KEEP_TITLE_RE`, `ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`, `CARRIER_BOOST`,
+`ROLE_KEEP_TITLE_RE`, `ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`,
+`INTERN_TITLE_RE`, `ROLE_HARD_DROP_TITLE_RE`, `CARRIER_BOOST`,
 `CARRIER_REASON`, `CARRIER_SEARCH_REASON`.
 Scoring and skip rules are in `evaluate()`. Insurance detection is in `insurance_signal()`;
 the entry-level title check is in `role_title_kind()`. The ntfy push is in `send_ntfy()`.
