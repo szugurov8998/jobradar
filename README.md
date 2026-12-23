@@ -6,7 +6,7 @@ that fit his profile. It is a static site with no build step and no paid tools.
 
 ## What it does
 
-- Fetches jobs from three sources:
+- Fetches jobs from these sources:
   - **JSearch** (RapidAPI, `/search-v2`, covers Google for Jobs postings). Needs `RAPIDAPI_KEY`.
     It has **6 saved queries**: the two part-time / student queries plus four NYC insurance
     queries (*claims assistant New York*, *underwriting assistant New York*, *insurance agency
@@ -18,15 +18,26 @@ that fit his profile. It is a static site with no build step and no paid tools.
     postings are skipped.
   - **rusrek.com** (R.Reklama, Brooklyn Russian classifieds; work listings under
     `/mall/job_help_wanted-.../`). Read without a key.
-- Normalizes every listing to one shape, dedupes by company + title + location.
+  - **Carrier and broker career sites**: 31 public JSON feeds (Workday, Greenhouse, Lever,
+    SmartRecruiters) for insurance carriers, brokers, and insurtechs with New York City roles.
+    No key, no card, no paid scraping. The card shows a source label like
+    **"Carrier: Travelers"**. Each company is capped at **10 kept jobs**. Every career-site
+    match gets **"Carrier site"** as the second reason and a **+15** score boost. The full
+    source list and refresh steps are below.
+- Normalizes every listing to one shape, dedupes by company + title + location. When a carrier
+  career site and JSearch list the same job (company + title + location), the carrier entry
+  wins. Carrier sources run in parallel with the other sources. Each source has a **12 second**
+  timeout (under 15s). One failed source is logged as `skipped` and the other sources still
+  save.
 - Drops MLM and commission spam before scoring. Company blocklist: Vector Marketing, Cutco,
   Primerica, World Financial Group, WFG, Southwestern Advantage, American Income Life, Globe
   Life. Phrase blocklist: *uncapped commission*, *100% commission*, *base-appt*, *per
   appointment*, *be your own boss*, *1099 contractor*, *make up to $X,XXX*. The log shows how
   many posts were blocked for each source.
-- Filters out jobs that do not fit: pay under **$18/hr** (hourly pay only; an annual salary is
-  shown as listed), unpaid or commission-only posts, senior titles, full-time jobs, and jobs
-  outside the NYC commute area (5 boroughs, nearby NJ, nearby NY, or remote with a New York link).
+- Filters out jobs that do not fit: hourly pay under **$18/hr**, annual pay under **$38,000/yr**
+  (the hourly floor applies only to hourly pay; annual pay is checked against the $38,000 floor),
+  unpaid or commission-only posts, senior titles, full-time jobs, and jobs outside the NYC
+  commute area (5 boroughs, nearby NJ, nearby NY, or remote with a New York link).
 - **Internship / entry-level titles only (all sources):** a job is kept only when its **title**
   matches one of: intern, internship, co-op, summer analyst, trainee, apprentice, assistant,
   associate, clerk, aide, coordinator, representative, rep, technician, junior. "Intern"
@@ -35,18 +46,20 @@ that fit his profile. It is a static site with no build step and no paid tools.
   officer, specialist, underwriter, adjuster, attorney, lawyer, counselor, counsel, physician,
   nurse, engineer, architect, analyst (except "junior analyst"), estimator, consultant,
   supervisor, administrator, examiner, inspector. Also dropped: warehouse, driver, babysitter,
-  nanny, caregiver, pet, dishwasher, barista, server, cook, cleaner, brand ambassador, unless
-  the title also has intern or student. The first match reason is **"Internship"** or
-  **"Entry level"**.
+  nanny, caregiver, pet, dishwasher, barista, server, cook, cleaner, brand ambassador, animal
+  care, wine, cellar, closer, unless the title also has intern or student. The first match reason
+  is **"Internship"** or **"Entry level"**. For carrier-site jobs, the second reason is
+  **"Carrier site"**.
 - **Insurance track (strict title tag):** a job is tagged `"tag": "insurance"` only when its
   **title** contains insurance, claims, underwriting, underwriter, adjuster, actuarial, or
   policy. Description text never tags a job. Insurance-tagged jobs get +25 score points and a
   reason like **"Insurance: claims role"** after the Internship / Entry level reason. For these
   posts the part-time, full-time, and day checks are skipped. They still drop senior titles
   (senior, sr., lead, manager, director, head of), MLM or commission-only spam, unpaid posts,
-  and jobs outside the NYC commute area. Annual salaries stay; the $18/hr floor applies only
-  when hourly pay is listed. Common benefit text ("health insurance benefits") and store rules
-  ("company policy") do not tag a post.
+  and jobs outside the NYC commute area. Annual salaries are checked against the $38,000/yr
+  floor; the $18/hr floor applies only when hourly pay is listed. Carrier-site jobs also skip
+  the part-time and day checks, so summer internships at carriers stay in the list. Common
+  benefit text ("health insurance benefits") and store rules ("company policy") do not tag a post.
 - Filters by days he can work: **Monday, Thursday, Saturday, Sunday**. Hard reject when a post
   asks for *full-time only*, *must have open availability*, or a fixed day range that excludes
   his days (for example *Monday through Friday*, *mon-fri*, *m-f 9*, *Tuesday to Saturday*). A
@@ -81,6 +94,101 @@ The page has a passphrase gate, a search box, and a row of chips:
   `docs/jobs.json`, and the JSearch results still save normally.
 - rusrek posts often have no company name. Those show as **"RusRek poster"**.
 
+### Carrier and broker career sites
+
+Each source below was checked with one small request in December 2026. Counts show the jobs the
+endpoint returned for that test (Workday: matches for `searchText "intern New York"`, except
+Selective which uses `"New York"`; other ATS: jobs on the public board). Kept counts after the
+filters are lower and change daily. Workday request starts are spaced 1.2 seconds apart to avoid
+429 replies, and one request reads at most 20 results per company.
+
+| Company | ATS | Endpoint | Test count |
+| --- | --- | --- | --- |
+| Travelers | Workday | `travelers.wd5.myworkdayjobs.com` / `travelers` / `External` | 26 |
+| The Hartford | Workday | `thehartford.wd5.myworkdayjobs.com` / `thehartford` / `Careers_External` | 12 |
+| MassMutual | Workday | `massmutual.wd1.myworkdayjobs.com` / `massmutual` / `MMCareers` | 6 |
+| AIG | Workday | `aig.wd1.myworkdayjobs.com` / `aig` / `aig` | 60 |
+| TransRe | Workday | `transre.wd1.myworkdayjobs.com` / `transre` / `Transrecareers` | 2 |
+| Starr Companies | Workday | `starrcompanies.wd1.myworkdayjobs.com` / `starrcompanies` / `careers` | 57 |
+| Guardian Life | Workday | `guardianlife.wd5.myworkdayjobs.com` / `guardianlife` / `Guardian-Life-Careers` | 65 |
+| Nationwide | Workday | `nationwide.wd1.myworkdayjobs.com` / `nationwide` / `Nationwide_Career` | 7 |
+| CNA | Workday | `cna.wd1.myworkdayjobs.com` / `cna` / `CNA_Careers` | 56 |
+| Arch Insurance | Workday | `archgroup.wd1.myworkdayjobs.com` / `archgroup` / `Careers` | 14 |
+| Everest | Workday | `everestre.wd5.myworkdayjobs.com` / `everestre` / `careers` | 6 |
+| Marsh McLennan | Workday | `mmc.wd1.myworkdayjobs.com` / `mmc` / `MMC` | 80 |
+| Prudential | Workday | `pru.wd5.myworkdayjobs.com` / `pru` / `Careers` | 9 |
+| PURE Insurance | Workday | `pureinsurance.wd5.myworkdayjobs.com` / `pureinsurance` / `PURE` | 6 |
+| Markel | Workday | `markelcorp.wd5.myworkdayjobs.com` / `markelcorp` / `GlobalCareers` | 13 |
+| B&B Insurance | Workday | `bbinsurance.wd1.myworkdayjobs.com` / `bbinsurance` / `Careers` | 8 |
+| Kemper | Workday | `kemper.wd5.myworkdayjobs.com` / `kemper` / `Kemper_Careers` | 2 |
+| Selective Insurance | Workday | `selective.wd504.myworkdayjobs.com` / `selective` / `Selective_Insurance_Careers` | 2 |
+| Insurify | Greenhouse | token `insurify` | 16 |
+| Coalition | Greenhouse | token `coalition` | 33 |
+| Jencap | Greenhouse | token `jencapinc` | 5 |
+| Authentic | Greenhouse | token `authenticinsurance` | 15 |
+| EPIC Brokers | Greenhouse | token `edgewoodpartnersinsurancecenter` | 25 |
+| WithCoverage | Greenhouse | token `withcoverage` | 35 |
+| Honeycomb Insurance | Greenhouse | token `honeycombinsurance` | 12 |
+| Integrated Specialty Coverages | Greenhouse | token `isccareers` | 28 |
+| Sureify | Greenhouse | token `sureify` | 8 |
+| Pie Insurance | Greenhouse | token `pieinsurance` | 21 |
+| Sure | Lever | token `sure` | 1 |
+| Arthur J. Gallagher | SmartRecruiters | company `arthurjgallagherco` | 1 |
+| Farmers Insurance | SmartRecruiters | company `FarmersInsurance15` | 10 |
+
+Skipped sources (checked, but no usable free public JSON feed):
+
+| Company | Reason |
+| --- | --- |
+| Chubb | Oracle Recruiting Cloud (`careers.chubb.com`), not a supported public JSON ATS |
+| Liberty Mutual | iCIMS / Eightfold |
+| MetLife | Avature |
+| New York Life | SAP SuccessFactors |
+| Zurich Insurance | SAP SuccessFactors |
+| Allianz | SAP SuccessFactors |
+| Swiss Re | SAP SuccessFactors |
+| Erie Insurance | SAP SuccessFactors |
+| Munich Re | Phenom/Radancy site (`careers.munichre.com`) |
+| The Hanover | Dayforce |
+| W.R. Berkley | iCIMS |
+| Aon | iCIMS |
+| WTW | Oracle Recruiting Cloud; SmartRecruiters board `WTW` has 0 postings |
+| Beazley | iCIMS |
+| AmTrust | LinkedIn job search only, no public JSON ATS |
+| Hiscox | Workday endpoint exists, but returned HTTP 429 during the verification test |
+| QBE | Workday endpoint exists, but returned HTTP 429 during the verification test |
+| Chubb Fire & Security | Workday tenant `chubbfiresecurity.wd3` is a separate company, not Chubb Ltd |
+
+#### How to refresh the carrier source list
+
+1. Open the company's careers page and follow its "Search jobs" link. The address shows the
+   ATS host, tenant, and site (Workday), or the board token (Greenhouse, Lever, SmartRecruiters).
+2. Check the endpoint with one small request. It must return HTTP 200 and JSON with that
+   company's jobs. Do not guess tenants.
+
+   ```bash
+   # Workday (POST)
+   curl -sS -X POST 'https://travelers.wd5.myworkdayjobs.com/wday/cxs/travelers/External/jobs' \
+     -H 'Content-Type: application/json' \
+     -d '{"appliedFacets":{},"limit":20,"offset":0,"searchText":"intern New York"}' | head -c 400
+
+   # Greenhouse, Lever, SmartRecruiters (GET)
+   curl -sS 'https://boards-api.greenhouse.io/v1/boards/withcoverage/jobs' | head -c 400
+   curl -sS 'https://api.lever.co/v0/postings/sure?mode=json' | head -c 400
+   curl -sS 'https://api.smartrecruiters.com/v1/companies/FarmersInsurance15/postings' | head -c 400
+   ```
+
+3. Add or remove an entry in `CARRIER_SOURCES` in `jobradar_careers.py`. Each entry needs a
+   unique `key`, the real `company` name (it becomes `Carrier: <company>`), and the ATS fields
+   (`host`, `tenant`, `site` for Workday; `token` for Greenhouse/Lever; `company_id` for
+   SmartRecruiters). Workday uses `searchText "intern New York"` by default; set `search_text`
+   on a source to change it. Keep the list at roughly 25 to 35 working sources.
+4. Add the same key under `carriers` in `fixtures/mock_jobs.json` with one sample row in that
+   ATS's raw shape, or `[]` for no sample rows. A `null` entry simulates a failed source.
+5. Run `python fetch_jobs.py --mock --out /tmp/mock_out.json` and check the source list in the
+   log or the decrypted output. If a source fails in a live run, it is logged as `skipped` and
+   the other sources still save.
+
 ### Notes on NYC Jobs
 
 - No key, no card. The script calls `https://data.cityofnewyork.us/resource/kpav-sd4t.json`
@@ -109,6 +217,7 @@ The page has a passphrase gate, a search box, and a row of chips:
 | `fetch_jobs.py` | Filter, score, encrypt, and write `docs/jobs.json`; CLI entry point |
 | `jobradar_common.py` | Shared constants, text and pay helpers, and the log object |
 | `jobradar_sources.py` | Source settings, normalizers, parsers, and live fetchers (JSearch, NYC Jobs, rusrek) |
+| `jobradar_careers.py` | Carrier/broker source list and fetchers (Workday, Greenhouse, Lever, SmartRecruiters) |
 | `fixtures/mock_jobs.json` | Invented test listings in each source's raw shape (test only) |
 | `docs/index.html`, `docs/app.js`, `docs/styles.css`, `docs/icon.svg` | The static mobile page and passphrase gate |
 | `docs/jobs.json` | Encrypted output (currently sample data, marked `"sample": true` inside) |
@@ -215,13 +324,14 @@ clock reads 07. So it runs at 7:00 AM New York all year.
 
 ## Change the profile
 
-Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `MAX_JOBS`) and
+Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `PAY_FLOOR_ANNUAL`, `MAX_JOBS`) and
 `jobradar_sources.py` (`JSEARCH_QUERIES`, `JSEARCH_MAX_CALLS`, `NYC_JOBS_LIMIT`,
-`RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Filter constants are at the top of
-`fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`,
-`BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`, `INSURANCE_TITLE_RE`,
-`INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`, `ROLE_KEEP_TITLE_RE`,
-`ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`. Scoring and skip rules are in `evaluate()`.
-Insurance detection is in `insurance_signal()`; the entry-level title check is in
-`role_title_kind()`. The ntfy push is in `send_ntfy()`.
+`RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Carrier sources are in `jobradar_careers.py`
+(`CARRIER_SOURCES`, `CARRIER_MAX_JOBS_PER_COMPANY`, `CARRIER_TIMEOUT`, `WORKDAY_SEARCH_TEXT`).
+Filter constants are at the top of `fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`,
+`EXCLUDE_PHRASES`, `BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`,
+`INSURANCE_TITLE_RE`, `INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`,
+`ROLE_KEEP_TITLE_RE`, `ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`, `CARRIER_BOOST`.
+Scoring and skip rules are in `evaluate()`. Insurance detection is in `insurance_signal()`; the
+entry-level title check is in `role_title_kind()`. The ntfy push is in `send_ntfy()`.
 Area chips are in `docs/app.js` (`AREAS`).
