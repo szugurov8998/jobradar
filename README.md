@@ -94,7 +94,9 @@ The page has a passphrase gate, a search box, and a row of chips:
 
 | File | Purpose |
 | --- | --- |
-| `fetch_jobs.py` | Fetch, normalize, filter, score, encrypt, write `docs/jobs.json` |
+| `fetch_jobs.py` | Filter, score, encrypt, and write `docs/jobs.json`; CLI entry point |
+| `jobradar_common.py` | Shared constants, text and pay helpers, and the log object |
+| `jobradar_sources.py` | Source settings, normalizers, parsers, and live fetchers (JSearch, NYC Jobs, rusrek) |
 | `fixtures/mock_jobs.json` | Invented test listings in each source's raw shape (test only) |
 | `docs/index.html`, `docs/app.js`, `docs/styles.css`, `docs/icon.svg` | The static mobile page and passphrase gate |
 | `docs/jobs.json` | Encrypted output (currently sample data, marked `"sample": true` inside) |
@@ -191,9 +193,11 @@ clock reads 07. So it runs at 7:00 AM New York all year.
 
 ## Change the profile
 
-Edit the constants at the top of `fetch_jobs.py`: `PAY_FLOOR_HOURLY`, `MAX_JOBS`,
-`JSEARCH_QUERIES`, `JSEARCH_MAX_CALLS`, `NYC_JOBS_LIMIT`, `RUSREK_LIST_URLS`,
-`RUSREK_MAX_DETAILS`, `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`,
-`BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`. Scoring and skip rules are in `evaluate()`.
-Insurance detection is in `insurance_signal()`.
+Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `MAX_JOBS`) and
+`jobradar_sources.py` (`JSEARCH_QUERIES`, `JSEARCH_MAX_CALLS`, `NYC_JOBS_LIMIT`,
+`RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Filter constants are at the top of
+`fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`, `EXCLUDE_PHRASES`,
+`BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`, `INSURANCE_RE`,
+`INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`. Scoring and skip rules are in
+`evaluate()`. Insurance detection is in `insurance_signal()`.
 Area chips are in `docs/app.js` (`AREAS`).
