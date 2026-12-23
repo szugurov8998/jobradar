@@ -42,8 +42,10 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from jobradar_careers import (
     CARRIER_MAX_JOBS_PER_COMPANY,
     CARRIER_SOURCES,
+    LOCAL_ONLY_SKIP_MESSAGE,
     fetch_carrier_groups,
     get_source_meta,
+    local_only_skipped,
     normalize_carrier_item,
 )
 from jobradar_common import (
@@ -192,6 +194,8 @@ ROLE_EXTRA_DROP_TITLE_RE = re.compile(
 CARRIER_BOOST = 15
 # Career-site jobs get this reason after the Internship / Entry level reason.
 CARRIER_REASON = "Carrier site"
+# JSearch results from a company-targeted carrier query get this reason.
+CARRIER_SEARCH_REASON = "Carrier search"
 NO_EXPERIENCE_RE = re.compile(
     r"\b(no experience|no prior experience|will train|training provided|no experience needed|no experience required)\b"
     r"|без опыта|опыт не требуется|не требуется опыт",
@@ -293,6 +297,7 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     insurance_post = insurance is not None
     role_kind = role_title_kind(title)
     is_carrier = str(job.get("source") or "") == "carrier"
+    is_carrier_search = bool(job.get("carrier_search")) and not is_carrier
 
     # Hard blocklist: MLM and commission spam. Drop before scoring.
     if BLOCKED_COMPANY_RE.search(company) or BLOCKED_PHRASE_RE.search(f"{title} {text}"):
@@ -373,6 +378,10 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     if is_intern:
         score += 5
 
+    # Company-targeted JSearch results keep source "JSearch" and get a marker.
+    if is_carrier_search:
+        reasons.append(CARRIER_SEARCH_REASON)
+
     # Career-site jobs get a small boost so carriers rank above aggregator hits.
     if is_carrier:
         score += CARRIER_BOOST
@@ -451,8 +460,9 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
         if len(reasons) > 4:
             reasons = reasons[:4]
         # Put it near the front: the card shows the first two reasons.
-        # Keep "Carrier site" as the second reason for career-site jobs.
-        insert_at = 2 if is_carrier and len(reasons) >= 2 else (1 if reasons else 0)
+        # Keep "Carrier site" / "Carrier search" as the second reason.
+        keep_second = is_carrier or is_carrier_search
+        insert_at = 2 if keep_second and len(reasons) >= 2 else (1 if reasons else 0)
         reasons.insert(insert_at, "Days: confirm with employer")
 
     score = max(0, min(100, score))
@@ -695,6 +705,10 @@ def load_mock_groups() -> list[tuple[str, list[dict] | None]]:
     carrier_raw = raw.get("carriers") or {}
     for source in CARRIER_SOURCES:
         label = f"Carrier: {source['company']}"
+        if local_only_skipped(source):
+            log.warning("%s: %s", label, LOCAL_ONLY_SKIP_MESSAGE)
+            groups.append((label, None))
+            continue
         if source["key"] not in carrier_raw:
             groups.append((label, []))
             continue
