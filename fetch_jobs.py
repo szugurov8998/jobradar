@@ -42,7 +42,8 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from jobradar_careers import (
     CARRIER_MAX_JOBS_PER_COMPANY,
     CARRIER_SOURCES,
-    fetch_carrier_source,
+    fetch_carrier_groups,
+    get_source_meta,
     normalize_carrier_item,
 )
 from jobradar_common import (
@@ -533,6 +534,13 @@ def build_output(groups: list[tuple[str, list[dict] | None]], is_sample: bool, m
         if jobs is None:
             source_status.append({"name": label, "status": "skipped", "raw_count": 0,
                                   "kept_count": 0, "blocked_count": 0})
+            meta = get_source_meta(label)
+            log.info(
+                "source: %s | status=skipped | http=%s | route=%s | raw=0 | kept=0 | blocked=0",
+                label,
+                meta.get("http_code") if meta.get("http_code") is not None else "n/a",
+                meta.get("route") or ("mock" if is_sample else "direct"),
+            )
             continue
         kept = 0
         blocked = 0
@@ -575,7 +583,14 @@ def build_output(groups: list[tuple[str, list[dict] | None]], is_sample: bool, m
             "name": label, "status": "ok",
             "raw_count": len(jobs), "kept_count": kept, "blocked_count": blocked,
         })
-        log.info("%s: %d raw, %d kept, %d blocked (MLM/commission)", label, len(jobs), kept, blocked)
+        meta = get_source_meta(label)
+        log.info(
+            "source: %s | status=ok | http=%s | route=%s | raw=%d | kept=%d | blocked=%d",
+            label,
+            meta.get("http_code") if meta.get("http_code") is not None else "n/a",
+            meta.get("route") or ("mock" if is_sample else "direct"),
+            len(jobs), kept, blocked,
+        )
 
     # Dedupe by company + title + location.
     unique: dict[str, dict] = {}
@@ -700,17 +715,12 @@ LIVE_WORKERS = 10
 
 
 def fetch_live_groups() -> list[tuple[str, list[dict] | None]]:
-    """Run every live source in parallel. A failed source returns None and logs."""
-    tasks: list[tuple[str, Callable[[], list[dict] | None]]] = [
+    """Run every live source. Normal sources run in parallel; carriers use fetch_carrier_groups."""
+    base_tasks: list[tuple[str, Callable[[], list[dict] | None]]] = [
         ("JSearch", fetch_jsearch),
         ("NYC Jobs", fetch_nyc_jobs),
         ("RusRek", fetch_rusrek),
     ]
-    for source in CARRIER_SOURCES:
-        tasks.append((
-            f"Carrier: {source['company']}",
-            lambda src=source: fetch_carrier_source(src),
-        ))
 
     def run(task: tuple[str, Callable[[], list[dict] | None]]):
         label, fn = task
@@ -720,8 +730,18 @@ def fetch_live_groups() -> list[tuple[str, list[dict] | None]]:
             log.warning("%s: source failed: %s - skipped", label, exc)
             return label, None
 
-    with ThreadPoolExecutor(max_workers=LIVE_WORKERS) as ex:
-        return list(ex.map(run, tasks))
+    def run_carriers() -> list[tuple[str, list[dict] | None]]:
+        try:
+            return fetch_carrier_groups()
+        except Exception as exc:  # noqa: BLE001 - keep the other sources running
+            log.warning("carrier sources failed: %s - all skipped", exc)
+            return [(f"Carrier: {src['company']}", None) for src in CARRIER_SOURCES]
+
+    with ThreadPoolExecutor(max_workers=len(base_tasks) + 1) as ex:
+        carrier_future = ex.submit(run_carriers)
+        base_results = list(ex.map(run, base_tasks))
+        carrier_groups = carrier_future.result()
+    return base_results + carrier_groups
 
 
 def main(argv: list[str] | None = None) -> int:
