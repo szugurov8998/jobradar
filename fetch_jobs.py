@@ -2,8 +2,12 @@
 """JobRadar: fetch, filter, score, encrypt, and save NYC student-friendly jobs.
 
 Run:
-    python fetch_jobs.py          # live fetch (JSearch + The Muse), asks for JOBRADAR_PASSPHRASE
+    python fetch_jobs.py          # live fetch (JSearch + rusrek.com), asks for JOBRADAR_PASSPHRASE
     python fetch_jobs.py --mock   # use fixtures/mock_jobs.json (sample data)
+
+Sources:
+    JSearch (RapidAPI, /search-v2)   needs RAPIDAPI_KEY
+    rusrek.com (public HTML pages)   no key, read gently with a browser user agent
 
 Output: docs/jobs.json, an AES-GCM encrypted envelope. docs/index.html asks
 for the passphrase and decrypts it in the browser. Plain job data is never
@@ -23,8 +27,10 @@ import logging
 import os
 import re
 import sys
+import time
 from html import unescape
 from pathlib import Path
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import requests
@@ -57,8 +63,19 @@ JSEARCH_QUERIES = [
     "part time student jobs in New York, NY",
     "weekend part time jobs in New York, NY",
 ]
-MUSE_PAGES = (0, 1)
-MUSE_LOCATION = "New York"
+
+# rusrek.com: work listings ("Работа – требуются"). No key, no login, no cookies.
+RUSREK_BASE = "https://rusrek.com"
+RUSREK_LIST_URLS = [
+    "https://rusrek.com/mall/job_help_wanted-b381934_0-ru/",
+    "https://rusrek.com/mall/job_help_wanted-b381934_0-ru/?PAGEN_1=2",
+]
+RUSREK_MAX_DETAILS = 12
+RUSREK_PAUSE_SECONDS = 0.8
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
+)
 
 # Locations that count as "reachable commute".
 NYC_AREAS = [
@@ -81,23 +98,34 @@ NEARBY_NY = [
     "valley stream", "hempstead", "floral park", "elmont",
 ]
 
-# Listings with these words are never a fit.
+# Listings with these words are never a fit (English and Russian).
 EXCLUDE_PHRASES = [
     "commission only", "commission-only", "100% commission", "only commission",
     "unpaid", "volunteer", "no pay", "equity only", "for credit",
+    "без оплаты", "волонт",
 ]
 SENIOR_TITLE_RE = re.compile(
     r"\b(senior|sr\.?|director|principal|vice president|vp|chief|head of|owner|cdl)\b",
     re.I,
 )
 WEEKEND_RE = re.compile(
-    r"\b(weekend|weekends|saturday|sundays?|sat/sun|sat\.?\s*[-–/]\s*sun\.?)\b", re.I
+    r"\b(weekend|weekends|saturday|sundays?|sat/sun|sat\.?\s*[-–/]\s*sun\.?)\b|выходн",
+    re.I,
 )
 WEEKDAY_ONLY_RE = re.compile(
-    r"\b(mon(?:day)?)\s*(?:-|–|—|to|through)\s*(fri(?:day)?)\b|\bm\s*[-/]\s*f\b", re.I
+    r"\b(mon(?:day)?)\s*(?:-|–|—|to|through)\s*(fri(?:day)?)\b|\bm\s*[-/]\s*f\b"
+    r"|\b(пн|понедельник)\s*[-–—]\s*(пт|пятниц\w*)",
+    re.I,
 )
 NO_EXPERIENCE_RE = re.compile(
-    r"\b(no experience|no prior experience|will train|training provided|no experience needed|no experience required)\b",
+    r"\b(no experience|no prior experience|will train|training provided|no experience needed|no experience required)\b"
+    r"|без опыта|опыт не требуется|не требуется опыт",
+    re.I,
+)
+FLEXIBLE_RE = re.compile(r"flexible|гибк", re.I)
+STUDENT_RE = re.compile(r"student|студент", re.I)
+PART_TIME_RE = re.compile(
+    r"part[\s-]?time|parttime|подработк|неполн\w*\s+(?:рабоч\w+\s+)?день|неполная занятость",
     re.I,
 )
 HOURLY_RANGE_RE = re.compile(
@@ -106,6 +134,16 @@ HOURLY_RANGE_RE = re.compile(
 )
 HOURLY_SINGLE_RE = re.compile(
     r"\$\s?(\d{1,2}(?:\.\d{1,2})?)\s*(?:/|per\s*)\s*(?:hr|hour)\b", re.I
+)
+# Russian hourly pay: "от 19 до 21 в час", "$18 в час", "20$ в час".
+PAY_RU_RANGE_RE = re.compile(
+    r"(?:от\s+)?\$?\s?(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:-|–|—|до)\s*\$?\s?(\d{1,2}(?:[.,]\d{1,2})?)"
+    r"\s*(?:долл\w*|\$)?\s*(?:в\s*час|за\s*час|/час|в\s*ч\.|in\s*hour|/\s*hr|per\s*hour)",
+    re.I,
+)
+PAY_RU_SINGLE_RE = re.compile(
+    r"(?:от\s+)?\$?\s?(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:\$|долл\w*)?\s*(?:в\s*час|за\s*час|/час|в\s*ч\.|in\s*hour|/hr|per\s*hour)",
+    re.I,
 )
 
 log = logging.getLogger("jobradar")
@@ -139,11 +177,12 @@ def clean_html(text: str) -> str:
 
 
 def norm_key(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+    """Lowercase key that keeps letters and digits of any script (Latin, Cyrillic...)."""
+    return re.sub(r"[\W_]+", "", (text or "").lower())
 
 
 def parse_date(value) -> str | None:
-    """Return YYYY-MM-DD from an ISO string or a unix timestamp."""
+    """Return YYYY-MM-DD from an ISO string, MM/DD/YYYY, or a unix timestamp."""
     if value is None or value == "":
         return None
     if isinstance(value, (int, float)):
@@ -151,8 +190,20 @@ def parse_date(value) -> str | None:
             return dt.datetime.fromtimestamp(value, dt.timezone.utc).date().isoformat()
         except (OverflowError, OSError, ValueError):
             return None
-    m = re.match(r"(\d{4}-\d{2}-\d{2})", str(value).strip())
-    return m.group(1) if m else None
+    s = str(value).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
+    if m:
+        month, day, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return f"{year:04d}-{month:02d}-{day:02d}"
+    return None
+
+
+def _num(text: str) -> float:
+    return float(text.replace(",", "."))
 
 
 def extract_pay_from_text(text: str) -> tuple[float | None, float | None]:
@@ -165,6 +216,19 @@ def extract_pay_from_text(text: str) -> tuple[float | None, float | None]:
     m = HOURLY_SINGLE_RE.search(text)
     if m:
         return float(m.group(1)), float(m.group(1))
+    return None, None
+
+
+def extract_pay_ru_from_text(text: str) -> tuple[float | None, float | None]:
+    """Find a Russian hourly rate, e.g. 'от 19 до 21 в час' or '$18 в час'."""
+    if not text:
+        return None, None
+    m = PAY_RU_RANGE_RE.search(text)
+    if m:
+        return _num(m.group(1)), _num(m.group(2))
+    m = PAY_RU_SINGLE_RE.search(text)
+    if m:
+        return _num(m.group(1)), _num(m.group(1))
     return None, None
 
 
@@ -228,30 +292,151 @@ def normalize_jsearch(raw: dict) -> dict:
     )
 
 
-def normalize_muse(raw: dict) -> dict:
-    company = ((raw.get("company") or {}).get("name") or "").strip()
-    all_locations = [loc.get("name") for loc in raw.get("locations") or [] if loc.get("name")]
-    location = next(
-        (loc for loc in all_locations if any(k in loc.lower() for k in NYC_AREAS)),
-        all_locations[0] if all_locations else "",
-    )
-    text = clean_html(raw.get("contents") or "")
-    hay = f"{text} {' '.join(all_locations)}"
-    min_h, max_h = extract_pay_from_text(text)
-    refs = raw.get("refs") or {}
-    levels = " ".join(raw.get("levels") or [])
+def normalize_rusrek(raw: dict) -> dict:
+    """Raw item: title, company, location, date, url, text, employment."""
+    text = clean_html(raw.get("text") or "")
+    min_h, max_h = extract_pay_ru_from_text(text)
+    if min_h is None and max_h is None:
+        min_h, max_h = extract_pay_from_text(text)
     return _base_job(
-        title=str(raw.get("name") or "").strip(),
-        company=company,
-        location=location,
-        source="themuse",
-        apply_url=str(refs.get("landing_page") or "").strip(),
-        posted_date=parse_date(raw.get("publication_date")),
+        title=str(raw.get("title") or "").strip(),
+        company=str(raw.get("company") or "").strip() or "RusRek poster",
+        location=str(raw.get("location") or "").strip() or "New York, NY",
+        source="rusrek",
+        apply_url=str(raw.get("url") or "").strip(),
+        posted_date=parse_date(raw.get("date")),
         pay_min_h=min_h,
         pay_max_h=max_h,
-        text=hay,
-        employment=levels,
+        text=text,
+        employment=str(raw.get("employment") or ""),
     )
+
+
+# ---------------------------------------------------------------------------
+# rusrek.com parser. The site is a Bitrix board. A listing link looks like
+# /mall/<slug>__<id>/ or /mall/<slug>_<id>/. Detail pages carry a schema.org
+# JobPosting JSON-LD block; plain HTML is the fallback.
+# ---------------------------------------------------------------------------
+
+LD_JSON_RE = re.compile(
+    r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.S | re.I
+)
+DETAIL_PATH_RE = re.compile(r"/mall/[a-z0-9_]+_{1,2}\d{5,}/?$", re.I)
+LIST_ITEM_RE = re.compile(
+    r'<h2[^>]+class="[^"]*ads-header[^"]*"[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+    re.S | re.I,
+)
+ROUGH_DATE_RE = re.compile(
+    r'<li[^>]+title="[^"]*Дата обновления[^"]*"[^>]*>.*?(\d{1,2}/\d{1,2}/\d{4})', re.S | re.I
+)
+
+RUSREK_CITY_MAP = {
+    "new-york": "New York, NY",
+    "new york": "New York, NY",
+    "nyc": "New York, NY",
+    "brooklyn": "Brooklyn, NY",
+    "queens": "Queens, NY",
+    "bronx": "Bronx, NY",
+    "staten island": "Staten Island, NY",
+    "jersey city": "Jersey City, NJ",
+    "newark": "Newark, NJ",
+    "hoboken": "Hoboken, NJ",
+    "miami": "Miami, FL",
+}
+
+
+def clean_rusrek_city(locality: str) -> str:
+    loc = re.sub(r"\s+", " ", (locality or "").strip()).lower()
+    if not loc:
+        return "New York, NY"
+    if loc in RUSREK_CITY_MAP:
+        return RUSREK_CITY_MAP[loc]
+    if re.search(r"[а-яё]", loc):
+        return "New York, NY"
+    return f"{loc.title()}, NY"
+
+
+def parse_rusrek_list(html: str, base_url: str = RUSREK_BASE) -> list[dict]:
+    """Return [{"title", "url"}] for listing links on a category page."""
+    items: list[dict] = []
+    seen: set[str] = set()
+    for href, title_html in LIST_ITEM_RE.findall(html or ""):
+        href = unescape(href).strip()
+        path = href.split("?")[0].split("#")[0]
+        if not DETAIL_PATH_RE.search(path):
+            continue
+        url = urljoin(base_url + "/", href)
+        if url in seen:
+            continue
+        seen.add(url)
+        items.append({"title": clean_html(title_html), "url": url})
+    return items
+
+
+def parse_rusrek_detail(html: str, url: str, fallback_title: str = "") -> dict | None:
+    """Parse one rusrek listing page into a raw job dict. Returns None if empty."""
+    html = html or ""
+    title = ""
+    text = ""
+    date = None
+    location = ""
+    company = ""
+    employment = ""
+
+    # 1) schema.org JobPosting JSON-LD (most reliable when present)
+    for block in LD_JSON_RE.findall(html):
+        try:
+            data = json.loads(block.strip())
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, list):
+            data = next((d for d in data if isinstance(d, dict)), {})
+        if not isinstance(data, dict) or data.get("@type") != "JobPosting":
+            continue
+        title = str(data.get("title") or "").strip()
+        text = clean_html(str(data.get("description") or ""))
+        date = parse_date(data.get("datePosted"))
+        org = data.get("hiringOrganization")
+        if isinstance(org, dict) and org.get("name"):
+            company = str(org["name"]).strip()
+        loc = data.get("jobLocation")
+        if isinstance(loc, list) and loc:
+            loc = loc[0]
+        if isinstance(loc, dict):
+            address = loc.get("address") if isinstance(loc.get("address"), dict) else {}
+            location = clean_rusrek_city(str(address.get("addressLocality") or ""))
+        etype = str(data.get("employmentType") or "")
+        if etype.upper() in ("PART_TIME", "FULL_TIME", "CONTRACTOR", "TEMPORARY", "INTERN"):
+            employment = etype
+        break
+
+    # 2) Plain HTML fallback
+    if not title:
+        m = re.search(r'<div[^>]+class="[^"]*der-title[^"]*"[^>]*>\s*<h1[^>]*>(.*?)</h1>', html, re.S | re.I)
+        if m:
+            title = clean_html(re.sub(r"<small[^>]*>.*?</small>", " ", m.group(1), flags=re.S | re.I))
+    if not text:
+        m = re.search(r'<div[^>]+class="[^"]*tab_content[^"]*"[^>]*>(.*?)</div>\s*(?:<form|<div[^>]+class="[^"]*(?:review|detail-box))', html, re.S | re.I)
+        if m:
+            text = clean_html(m.group(1))
+    m = ROUGH_DATE_RE.search(html)
+    if m:
+        updated = parse_date(m.group(1))
+        if updated:
+            date = updated
+
+    title = title or fallback_title
+    if not title or not text:
+        return None
+    return {
+        "title": title,
+        "company": company or "RusRek poster",
+        "location": location or "New York, NY",
+        "date": date,
+        "url": url,
+        "text": text,
+        "employment": employment,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +454,7 @@ def fetch_jsearch() -> list[dict] | None:
     for query in JSEARCH_QUERIES:
         try:
             resp = requests.get(
-                "https://jsearch.p.rapidapi.com/search",
+                "https://jsearch.p.rapidapi.com/search-v2",
                 headers=headers,
                 params={
                     "query": query, "page": "1", "num_pages": "1",
@@ -278,37 +463,85 @@ def fetch_jsearch() -> list[dict] | None:
                 timeout=REQUEST_TIMEOUT,
             )
             resp.raise_for_status()
-            data = resp.json().get("data") or []
+            payload = resp.json()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            items = data.get("jobs") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                log.warning("jsearch: response for %r has no data.jobs list - skipped", query)
+                continue
             ok += 1
-            jobs.extend(normalize_jsearch(item) for item in data)
-            log.info("jsearch: %d raw jobs for %r", len(data), query)
+            jobs.extend(normalize_jsearch(item) for item in items if isinstance(item, dict))
+            log.info("jsearch: %d raw jobs for %r", len(items), query)
         except Exception as exc:  # noqa: BLE001 - keep other sources working
             log.warning("jsearch: query %r failed: %s", query, exc)
     return jobs if ok else None
 
 
-def fetch_muse() -> list[dict] | None:
-    key = os.environ.get("THEMUSE_KEY", "").strip()
-    if not key:
-        log.warning("themuse: THEMUSE_KEY not set - source skipped")
+def _resp_text(resp) -> str:
+    """Decode a response as UTF-8 when the server does not name a charset."""
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+    if "charset=" not in ctype:
+        resp.encoding = "utf-8"
+    return resp.text
+
+
+def fetch_rusrek() -> list[dict] | None:
+    """Read rusrek.com without a key, gently. Never raises; returns None on failure."""
+    headers = {
+        "User-Agent": BROWSER_UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+    }
+    try:
+        session = requests.Session()
+        links: list[dict] = []
+        for page_url in RUSREK_LIST_URLS:
+            try:
+                resp = session.get(page_url, headers=headers, timeout=REQUEST_TIMEOUT)
+                if resp.status_code != 200:
+                    log.warning("rusrek: list page %s returned HTTP %s (blocked or moved?) - skipped",
+                                page_url, resp.status_code)
+                else:
+                    found = parse_rusrek_list(_resp_text(resp), RUSREK_BASE)
+                    log.info("rusrek: %d listing links on %s", len(found), page_url)
+                    links.extend(found)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("rusrek: list page %s failed: %s", page_url, exc)
+            time.sleep(RUSREK_PAUSE_SECONDS)
+
+        unique: list[dict] = []
+        seen: set[str] = set()
+        for item in links:
+            if item["url"] in seen:
+                continue
+            seen.add(item["url"])
+            unique.append(item)
+
+        if not unique:
+            log.warning("rusrek: no listing links found - source skipped")
+            return None
+
+        jobs: list[dict] = []
+        for item in unique[:RUSREK_MAX_DETAILS]:
+            try:
+                resp = session.get(item["url"], headers=headers, timeout=REQUEST_TIMEOUT)
+                if resp.status_code != 200:
+                    log.warning("rusrek: detail %s returned HTTP %s", item["url"], resp.status_code)
+                else:
+                    raw = parse_rusrek_detail(_resp_text(resp), item["url"], item.get("title", ""))
+                    if raw:
+                        jobs.append(normalize_rusrek(raw))
+                    else:
+                        log.info("rusrek: could not parse %s", item["url"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("rusrek: detail %s failed: %s", item["url"], exc)
+            time.sleep(RUSREK_PAUSE_SECONDS)
+
+        log.info("rusrek: %d raw jobs", len(jobs))
+        return jobs if jobs else None
+    except Exception as exc:  # noqa: BLE001 - never block JSearch results
+        log.warning("rusrek: source failed: %s", exc)
         return None
-    jobs: list[dict] = []
-    ok = 0
-    for page in MUSE_PAGES:
-        try:
-            resp = requests.get(
-                "https://www.themuse.com/api/public/jobs",
-                params={"api_key": key, "page": page, "location": MUSE_LOCATION},
-                timeout=REQUEST_TIMEOUT,
-            )
-            resp.raise_for_status()
-            data = resp.json().get("results") or []
-            ok += 1
-            jobs.extend(normalize_muse(item) for item in data)
-            log.info("themuse: %d raw jobs on page %d", len(data), page)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("themuse: page %d failed: %s", page, exc)
-    return jobs if ok else None
 
 
 # ---------------------------------------------------------------------------
@@ -362,11 +595,10 @@ def evaluate(job: dict) -> tuple[int | None, list[str], str]:
     if listed and low < PAY_FLOOR_HOURLY:
         return None, [], f"pay below ${PAY_FLOOR_HOURLY:.0f}/hr floor"
 
-    has_part_time = ("part-time" in hay or "part time" in hay or "parttime" in hay
-                     or "part" in employment)
+    has_part_time = bool(PART_TIME_RE.search(hay)) or "part" in employment
     has_weekend = bool(WEEKEND_RE.search(hay))
-    has_flexible = "flexible" in hay
-    has_student = "student" in hay
+    has_flexible = bool(FLEXIBLE_RE.search(hay))
+    has_student = bool(STUDENT_RE.search(hay))
     has_no_exp = bool(NO_EXPERIENCE_RE.search(hay))
     has_entry = "entry level" in hay or "entry-level" in hay
     is_intern = bool(re.search(r"\bintern(ship)?\b", title_l))
@@ -566,7 +798,7 @@ def load_mock_groups() -> list[tuple[str, list[dict] | None]]:
     groups: list[tuple[str, list[dict] | None]] = []
     for key, label, normalizer in (
         ("jsearch", "JSearch", normalize_jsearch),
-        ("themuse", "The Muse", normalize_muse),
+        ("rusrek", "RusRek", normalize_rusrek),
     ):
         items = [dict(normalizer(item), sample=True) for item in raw.get(key, [])]
         groups.append((label, items))
@@ -601,10 +833,10 @@ def main(argv: list[str] | None = None) -> int:
         is_sample = False
         groups = [
             ("JSearch", fetch_jsearch()),
-            ("The Muse", fetch_muse()),
+            ("RusRek", fetch_rusrek()),
         ]
         if all(jobs is None for _, jobs in groups):
-            log.error("No source could run. Set RAPIDAPI_KEY and/or THEMUSE_KEY in env or .env. "
+            log.error("No source could run. Set RAPIDAPI_KEY in env or .env. "
                       "docs/jobs.json was not changed.")
             return 1
 
