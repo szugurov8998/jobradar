@@ -1,5 +1,5 @@
 {
-  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text. The nyc_jobs items use the NYC Open Data kpav-sd4t row shape. The fixture also includes MLM spam, full-time weekday-only rows, and NYC professional or high-pay rows that must be dropped.",
+  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text. The nyc_jobs items use the NYC Open Data kpav-sd4t row shape. The fixture also includes MLM spam, full-time weekday-only rows, NYC professional or high-pay rows, insurance career rows, and senior insurance rows that must be dropped.",
   "jsearch": [
     {
       "job_title": "Barista (Weekends)",
@@ -194,7 +194,7 @@
       "job_salary_period": "HOUR",
       "job_apply_link": "https://example.com/sample/apply/museum-attendant",
       "job_posted_at_datetime_utc": "2026-12-21T10:00:00.000Z",
-      "job_description": "Full-time or part-time gallery attendant. Weekend and evening shifts available. No experience needed."
+      "job_description": "Full-time or part-time gallery attendant. Weekend and evening shifts available. No experience needed. Health insurance benefits are available."
     },
     {
       "job_title": "Front Desk Associate",
@@ -210,6 +210,96 @@
       "job_apply_link": "https://example.com/sample/apply/front-desk",
       "job_posted_at_datetime_utc": "2026-12-21T11:00:00.000Z",
       "job_description": "Part-time front desk associate. Must have open availability. Flexible schedule."
+    },
+    {
+      "job_title": "Claims Assistant",
+      "employer_name": "Harbor Mutual Insurance",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "FULLTIME",
+      "job_min_salary": 55000,
+      "job_max_salary": 60000,
+      "job_salary_currency": "USD",
+      "job_salary_period": "YEAR",
+      "job_apply_link": "https://example.com/sample/apply/claims-assistant",
+      "job_posted_at_datetime_utc": "2026-12-22T14:00:00.000Z",
+      "job_description": "Full-time claims assistant. Open new claims, collect loss details, and answer policyholder questions. Monday through Friday."
+    },
+    {
+      "job_title": "Underwriting Assistant",
+      "employer_name": "Empire Risk Underwriters",
+      "job_city": "Manhattan",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "FULLTIME",
+      "job_min_salary": 52000,
+      "job_max_salary": 56000,
+      "job_salary_currency": "USD",
+      "job_salary_period": "YEAR",
+      "job_apply_link": "https://example.com/sample/apply/underwriting-assistant",
+      "job_posted_at_datetime_utc": "2026-12-22T12:30:00.000Z",
+      "job_description": "Full-time underwriting assistant. Review policy applications, check risk data, and support underwriters. Monday through Friday."
+    },
+    {
+      "job_title": "Insurance Agency Customer Service Representative",
+      "employer_name": "Liberty Street Insurance Agency",
+      "job_city": "Brooklyn",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "FULLTIME",
+      "job_min_salary": 22,
+      "job_max_salary": 24,
+      "job_salary_currency": "USD",
+      "job_salary_period": "HOUR",
+      "job_apply_link": "https://example.com/sample/apply/insurance-csr",
+      "job_posted_at_datetime_utc": "2026-12-21T17:00:00.000Z",
+      "job_description": "Full-time insurance agency customer service representative. Help clients with policy changes, billing, and claims. Schedule is m-f 9-5."
+    },
+    {
+      "job_title": "Insurance Intern",
+      "employer_name": "Metro Risk Advisors",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "PARTTIME",
+      "job_min_salary": 20,
+      "job_max_salary": 20,
+      "job_salary_currency": "USD",
+      "job_salary_period": "HOUR",
+      "job_apply_link": "https://example.com/sample/apply/insurance-intern",
+      "job_posted_at_datetime_utc": "2026-12-21T08:30:00.000Z",
+      "job_description": "Insurance intern to support underwriting and claims files. Part-time, Tuesday to Saturday. College students welcome."
+    },
+    {
+      "job_title": "Senior Claims Adjuster",
+      "employer_name": "Atlas Claims Group",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "FULLTIME",
+      "job_min_salary": 75000,
+      "job_max_salary": 85000,
+      "job_salary_currency": "USD",
+      "job_salary_period": "YEAR",
+      "job_apply_link": "https://example.com/sample/apply/senior-claims-adjuster",
+      "job_posted_at_datetime_utc": "2026-12-20T14:00:00.000Z",
+      "job_description": "Senior claims adjuster. Handle complex claims and policy coverage reviews. Full-time."
+    },
+    {
+      "job_title": "Claims Manager",
+      "employer_name": "Beacon Mutual",
+      "job_city": "New York",
+      "job_state": "NY",
+      "job_country": "US",
+      "job_employment_type": "FULLTIME",
+      "job_min_salary": 80000,
+      "job_max_salary": 90000,
+      "job_salary_currency": "USD",
+      "job_salary_period": "YEAR",
+      "job_apply_link": "https://example.com/sample/apply/claims-manager",
+      "job_posted_at_datetime_utc": "2026-12-20T13:00:00.000Z",
+      "job_description": "Claims manager to lead the claims team and review policies. Full-time."
     }
   ],
   "rusrek": [
