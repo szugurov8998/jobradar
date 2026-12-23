@@ -17,8 +17,10 @@ from jobradar_common import (
     NY_TZ,
     REQUEST_TIMEOUT,
     clean_html,
+    extract_annual_pay_from_text,
     extract_pay_from_text,
     extract_pay_ru_from_text,
+    format_annual_pay,
     log,
     parse_date,
 )
@@ -121,6 +123,7 @@ def _base_job(**kw) -> dict:
         "title": "", "company": "", "location": "", "source": "",
         "apply_url": "", "posted_date": None,
         "pay_min_h": None, "pay_max_h": None, "pay_estimated": False,
+        "pay_annual_min": None, "pay_annual_max": None,
         "pay_text": None, "pay_period": "",
         "text": "", "employment": "", "sample": False,
         **kw,
@@ -132,6 +135,8 @@ def normalize_jsearch(raw: dict) -> dict:
     location = ", ".join(str(p).strip() for p in parts if p)
     text = clean_html(raw.get("job_description") or "")
     min_h = max_h = None
+    annual_min = annual_max = None
+    pay_text = None
     pay_period = ""
     period = str(raw.get("job_salary_period") or "").lower()
     currency = str(raw.get("job_salary_currency") or "USD").upper()
@@ -144,10 +149,20 @@ def normalize_jsearch(raw: dict) -> dict:
             max_h = float(raw["job_max_salary"]) / factor
         if min_h is not None or max_h is not None:
             pay_period = period
-    if min_h is None and max_h is None:
+        if period in ("year", "annual", "yearly"):
+            if raw.get("job_min_salary") is not None:
+                annual_min = float(raw["job_min_salary"])
+            if raw.get("job_max_salary") is not None:
+                annual_max = float(raw["job_max_salary"])
+    if min_h is None and max_h is None and annual_min is None and annual_max is None:
         min_h, max_h = extract_pay_from_text(text)
         if min_h is not None or max_h is not None:
             pay_period = "hour"
+        else:
+            annual_min, annual_max = extract_annual_pay_from_text(text)
+            if annual_min is not None or annual_max is not None:
+                pay_period = "year"
+                pay_text = format_annual_pay(annual_min, annual_max)
     return _base_job(
         title=str(raw.get("job_title") or "").strip(),
         company=str(raw.get("employer_name") or "").strip(),
@@ -157,7 +172,10 @@ def normalize_jsearch(raw: dict) -> dict:
         posted_date=parse_date(raw.get("job_posted_at_datetime_utc") or raw.get("job_posted_at_timestamp")),
         pay_min_h=min_h,
         pay_max_h=max_h,
+        pay_annual_min=annual_min,
+        pay_annual_max=annual_max,
         pay_period=pay_period,
+        pay_text=pay_text,
         text=text,
         employment=str(raw.get("job_employment_type") or ""),
     )
@@ -244,6 +262,7 @@ def normalize_nyc_jobs(raw: dict) -> dict:
     company = str(raw.get("agency") or "").strip()
     frequency = str(raw.get("salary_frequency") or "").strip()
     min_h = max_h = None
+    annual_min = annual_max = None
     pay_text = None
     if frequency.lower() == "hourly":
         try:
@@ -255,6 +274,14 @@ def normalize_nyc_jobs(raw: dict) -> dict:
             min_h = max_h = None
     else:
         pay_text = nyc_salary_text(raw.get("salary_range_from"), raw.get("salary_range_to"), frequency)
+        if frequency.lower() in ("annual", "yearly"):
+            try:
+                if raw.get("salary_range_from") not in (None, ""):
+                    annual_min = float(raw["salary_range_from"])
+                if raw.get("salary_range_to") not in (None, ""):
+                    annual_max = float(raw["salary_range_to"])
+            except (TypeError, ValueError):
+                annual_min = annual_max = None
 
     if min_h is not None or max_h is not None:
         pay_period = "hour"
@@ -282,6 +309,8 @@ def normalize_nyc_jobs(raw: dict) -> dict:
         posted_date=parse_date(raw.get("posting_date")),
         pay_min_h=min_h,
         pay_max_h=max_h,
+        pay_annual_min=annual_min,
+        pay_annual_max=annual_max,
         pay_text=pay_text,
         pay_period=pay_period,
         text=text,
@@ -595,6 +624,6 @@ def fetch_rusrek() -> list[dict] | None:
 
         log.info("rusrek: %d raw jobs", len(jobs))
         return jobs if jobs else None
-    except Exception as exc:  # noqa: BLE001 - never block JSearch results
+    except Exception as exc:  # noqa: BLE001
         log.warning("rusrek: source failed: %s", exc)
         return None
