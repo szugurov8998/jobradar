@@ -61,10 +61,18 @@ Chips and search work together.
 - No key, no card. The script calls `https://data.cityofnewyork.us/resource/kpav-sd4t.json`
   with `$limit=1000` and `$where=full_time_part_time_indicator='P'`.
 - `posting_type` values of `Internal` are skipped. `External` rows are kept.
+- Only student-style rows are kept: `career_level` is "Student", or the title has
+  *college aide*, *student*, *intern*, *trainee*, *clerk*, *aide*, or *assistant*, or
+  `civil_service_title` contains "COLLEGE AIDE".
+- Professional titles are dropped when the title or civil service title contains: physician,
+  nurse, attorney, lawyer, director, supervisor, manager, commissioner, engineer, architect,
+  psychologist, therapist, prosecutor, administrator, officer, inspector, examiner.
+- Hourly rows whose hourly rate starts above **$40/hr** are dropped. Rows with an annual or
+  other non-hourly salary are kept only when they pass the student check above.
 - The dataset has **no apply URL field**. When a row has no real link field, the card links to
   the NYC jobs search page: `https://www.nyc.gov/employment`.
 - Hourly rows use `salary_range_from` / `salary_range_to` and the $18/hr floor applies. Rows
-  with an annual or other salary are kept and the salary is shown as listed.
+  with an annual or other salary pass the student check and the salary is shown as listed.
 - The borough is read from `work_location` text (Manhattan, Brooklyn, Queens, Bronx, Staten
   Island). If no borough is named, the location is **New York, NY**; the script does not guess.
 - The whole source sits behind try/except so it never blocks JSearch.

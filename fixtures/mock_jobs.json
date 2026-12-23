@@ -1,5 +1,5 @@
 {
-  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text. The nyc_jobs items use the NYC Open Data kpav-sd4t row shape. The fixture also includes MLM spam and full-time weekday-only rows that must be dropped.",
+  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text. The nyc_jobs items use the NYC Open Data kpav-sd4t row shape. The fixture also includes MLM spam, full-time weekday-only rows, and NYC professional or high-pay rows that must be dropped.",
   "jsearch": [
     {
       "job_title": "Barista (Weekends)",
@@ -361,6 +361,36 @@
       "salary_frequency": "Hourly",
       "work_location": "1 Centre St., N.Y.",
       "job_description": "Student aide for general office support. No experience required.",
+      "posting_date": "2026-12-17T00:00:00.000"
+    },
+    {
+      "job_id": "900007",
+      "agency": "DEPT OF HEALTH/MENTAL HYGIENE",
+      "posting_type": "External",
+      "business_title": "Assistant Laboratory Technician",
+      "civil_service_title": "TECHNICIAN",
+      "career_level": "Entry-Level",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "45",
+      "salary_range_to": "50",
+      "salary_frequency": "Hourly",
+      "work_location": "125 Worth Street, Manhattan",
+      "job_description": "Part-time laboratory assistant. Flexible weekend shifts.",
+      "posting_date": "2026-12-17T00:00:00.000"
+    },
+    {
+      "job_id": "900008",
+      "agency": "DEPT OF HEALTH/MENTAL HYGIENE",
+      "posting_type": "External",
+      "business_title": "Supervising Physician",
+      "civil_service_title": "CITY MEDICAL SPECIALIST",
+      "career_level": "Experienced (non-manager)",
+      "full_time_part_time_indicator": "P",
+      "salary_range_from": "92.08",
+      "salary_range_to": "98.61",
+      "salary_frequency": "Hourly",
+      "work_location": "30-30 47TH AVE",
+      "job_description": "Part-time supervising physician for school health.",
       "posting_date": "2026-12-17T00:00:00.000"
     }
   ]
