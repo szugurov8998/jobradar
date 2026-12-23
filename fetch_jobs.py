@@ -92,6 +92,17 @@ NYC_BOROUGH_PATTERNS = (
     ("Bronx, NY", re.compile(r"\bbronx\b", re.I)),
     ("Staten Island, NY", re.compile(r"\bstaten\s+island\b", re.I)),
 )
+# NYC Jobs only: keep student-style rows, drop professional roles and high hourly rates.
+NYC_STUDENT_TITLE_RE = re.compile(
+    r"\b(?:college\s+aide|student|intern|trainee|clerk|aide|assistant)\b", re.I
+)
+NYC_BLOCKED_TITLE_RE = re.compile(
+    r"physician|nurse|attorney|lawyer|director|supervisor|manager|commissioner|"
+    r"engineer|architect|psychologist|therapist|prosecutor|administrator|officer|"
+    r"inspector|examiner",
+    re.I,
+)
+NYC_MAX_HOURLY = 40.0
 
 # Locations that count as "reachable commute".
 NYC_AREAS = [
@@ -353,6 +364,41 @@ def normalize_jsearch(raw: dict) -> dict:
 def nyc_posting_allowed(raw: dict) -> bool:
     """NYC Jobs: skip Internal postings (city employees only)."""
     return str(raw.get("posting_type") or "").strip().lower() != "internal"
+
+
+def nyc_is_student_row(raw: dict) -> bool:
+    """True when the row looks like a student / entry support role."""
+    if str(raw.get("career_level") or "").strip().lower() == "student":
+        return True
+    title = str(raw.get("business_title") or "")
+    if NYC_STUDENT_TITLE_RE.search(title):
+        return True
+    return "college aide" in str(raw.get("civil_service_title") or "").lower()
+
+
+def nyc_reject_reason(raw: dict) -> str | None:
+    """Return why an NYC Jobs row is not student-friendly, or None to keep it."""
+    if not nyc_posting_allowed(raw):
+        return "internal posting"
+    if not nyc_is_student_row(raw):
+        return "not a student row"
+    titles = f"{raw.get('business_title') or ''} {raw.get('civil_service_title') or ''}"
+    blocked = NYC_BLOCKED_TITLE_RE.search(titles)
+    if blocked:
+        return f"professional title: {blocked.group(0).lower()}"
+    if str(raw.get("salary_frequency") or "").strip().lower() == "hourly":
+        start = None
+        for field in ("salary_range_from", "salary_range_to"):
+            try:
+                start = float(raw.get(field))
+                break
+            except (TypeError, ValueError):
+                continue
+        if start is not None and start > NYC_MAX_HOURLY:
+            return f"hourly pay starts above ${NYC_MAX_HOURLY:.0f}/hr"
+    elif not nyc_is_student_row(raw):
+        return "non-hourly pay and not a student row"
+    return None
 
 
 def nyc_location(work_location: str) -> str:
@@ -642,16 +688,21 @@ def fetch_nyc_jobs() -> list[dict] | None:
             log.warning("nyc jobs: response is not a list - source skipped")
             return None
         jobs: list[dict] = []
-        internal = 0
+        rejected: dict[str, int] = {}
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            if not nyc_posting_allowed(item):
-                internal += 1
+            reason = nyc_reject_reason(item)
+            if reason:
+                key = reason.split(":")[0]
+                rejected[key] = rejected.get(key, 0) + 1
                 continue
             jobs.append(normalize_nyc_jobs(item))
-        log.info("nyc jobs: %d part-time rows, %d internal skipped, %d raw jobs",
-                 len(rows), internal, len(jobs))
+        rejected_total = sum(rejected.values())
+        log.info("nyc jobs: %d part-time rows, %d filtered out (%s), %d raw jobs",
+                 len(rows), rejected_total,
+                 ", ".join(f"{k}={v}" for k, v in sorted(rejected.items())) or "none",
+                 len(jobs))
         return jobs if jobs else None
     except Exception as exc:  # noqa: BLE001 - never block JSearch results
         log.warning("nyc jobs: source failed: %s", exc)
@@ -1036,7 +1087,15 @@ def load_mock_groups() -> list[tuple[str, list[dict] | None]]:
     ):
         items = [item for item in raw.get(key, []) if isinstance(item, dict)]
         if key == "nyc_jobs":
-            items = [item for item in items if nyc_posting_allowed(item)]
+            kept_items = []
+            for item in items:
+                reason = nyc_reject_reason(item)
+                if reason:
+                    log.info("nyc jobs filter: skip %r at %r: %s",
+                             item.get("business_title"), item.get("agency"), reason)
+                else:
+                    kept_items.append(item)
+            items = kept_items
         groups.append((label, [dict(normalizer(item), sample=True) for item in items]))
     return groups
 
