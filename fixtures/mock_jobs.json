@@ -1,5 +1,5 @@
 {
-  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested.",
+  "_comment": "Test fixture only. These are invented sample postings in each API's raw shape. Never real listings. They cover all five boroughs and nearby New Jersey so the location chips can be tested. The rusrek items use the shape that fetch_jobs.py returns from parse_rusrek_detail: title, company, location, date, url, text.",
   "jsearch": [
     {
       "job_title": "Barista (Weekends)",
@@ -152,69 +152,62 @@
       "job_description": "Part-time library page for weekend shifts. Student-friendly, no experience needed, flexible scheduling."
     }
   ],
-  "themuse": [
+  "rusrek": [
     {
-      "name": "Student Ambassador",
-      "company": { "name": "NYC Cultural Alliance" },
-      "locations": [{ "name": "New York, NY" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/ambassador" },
-      "publication_date": "2026-12-22T11:00:00Z",
-      "contents": "<p>Part-time student ambassador for weekend events at partner museums. Flexible schedule and no experience needed.</p>"
+      "title": "Barista (Weekends)",
+      "company": "Hudson Coffee House",
+      "location": "New York, NY",
+      "date": "2026-12-22",
+      "url": "https://example.com/sample/apply/rusrek-barista",
+      "text": "Требуется бариста на выходные. Гибкий график, без опыта, подработка для студентов. Оплата от 19 до 21 в час."
     },
     {
-      "name": "Retail Stock Associate",
-      "company": { "name": "Five Boro Home" },
-      "locations": [{ "name": "Brooklyn, NY" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/stock" },
-      "publication_date": "2026-12-21T08:00:00Z",
-      "contents": "<p>Part-time stock associate. Weekend shifts required. Student-friendly team with flexible scheduling.</p>"
+      "title": "Помощник в пекарню",
+      "company": "RusRek poster",
+      "location": "Brooklyn, NY",
+      "date": "2026-12-22",
+      "url": "https://example.com/sample/apply/rusrek-bakery",
+      "text": "Подработка по выходным, гибкий график. Оплата $18 в час."
     },
     {
-      "name": "Data Entry Clerk",
-      "company": { "name": "Queens Community Fund" },
-      "locations": [{ "name": "Queens, NY" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/data-entry" },
-      "publication_date": "2026-12-19T15:30:00Z",
-      "contents": "<p>Part-time data entry clerk for our development office. Flexible hours, $20 per hour. College students welcome.</p>"
+      "title": "Курьер (неполный день)",
+      "company": "RusRek poster",
+      "location": "Queens, NY",
+      "date": "2026-12-21",
+      "url": "https://example.com/sample/apply/rusrek-courier",
+      "text": "Курьер на неполный день, гибкий график. Без опыта, для студентов."
     },
     {
-      "name": "Dog Walker",
-      "company": { "name": "River Dog NYC" },
-      "locations": [{ "name": "Brooklyn, NY" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/dog-walker" },
-      "publication_date": "2026-12-22T08:10:00Z",
-      "contents": "<p>Flexible part-time dog walker. Weekend availability is a plus. Great job for students, no experience required.</p>"
+      "title": "Кассир (выходные)",
+      "company": "RusRek poster",
+      "location": "Brooklyn, NY",
+      "date": "2026-12-20",
+      "url": "https://example.com/sample/apply/rusrek-cashier",
+      "text": "Подработка на выходные, гибкий график, без опыта. Оплата от 18 до 19 в час."
     },
     {
-      "name": "Barista (Weekends)",
-      "company": { "name": "Hudson Coffee House" },
-      "locations": [{ "name": "New York, NY" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/barista-muse" },
-      "publication_date": "2026-12-22T13:00:00Z",
-      "contents": "<p>Duplicate of the JSearch barista post. Part-time barista for weekend shifts, no experience needed, flexible schedule.</p>"
+      "title": "Склад, полный день",
+      "company": "RusRek poster",
+      "location": "New York, NY",
+      "date": "2026-12-21",
+      "url": "https://example.com/sample/apply/rusrek-warehouse",
+      "text": "Полный рабочий день, пн-пт. Оплата $20 в час."
     },
     {
-      "name": "Volunteer Program Assistant",
-      "company": { "name": "Harborlight Nonprofit" },
-      "locations": [{ "name": "New York, NY" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/volunteer" },
-      "publication_date": "2026-12-20T10:00:00Z",
-      "contents": "<p>Unpaid volunteer role, weekend hours. Great for students who want community service hours.</p>"
+      "title": "Волонтёр на ярмарку",
+      "company": "RusRek poster",
+      "location": "Brooklyn, NY",
+      "date": "2026-12-20",
+      "url": "https://example.com/sample/apply/rusrek-volunteer",
+      "text": "Волонтёр, без оплаты, выходные."
     },
     {
-      "name": "Line Cook",
-      "company": { "name": "Boston Harbor Grill" },
-      "locations": [{ "name": "Boston, MA" }],
-      "levels": ["Entry Level"],
-      "refs": { "landing_page": "https://example.com/sample/apply/boston-cook" },
-      "publication_date": "2026-12-21T10:00:00Z",
-      "contents": "<p>Part-time line cook, flexible weekend shifts.</p>"
+      "title": "Продавец",
+      "company": "RusRek poster",
+      "location": "Brooklyn, NY",
+      "date": "2026-12-19",
+      "url": "https://example.com/sample/apply/rusrek-seller",
+      "text": "Подработка, $16 в час."
     }
   ]
 }
