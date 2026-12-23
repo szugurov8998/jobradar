@@ -51,6 +51,7 @@ jobs:
         env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           JOBRADAR_PASSPHRASE: ${{ secrets.JOBRADAR_PASSPHRASE }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python fetch_jobs.py
 
       - name: Commit updated docs/jobs.json (encrypted)
