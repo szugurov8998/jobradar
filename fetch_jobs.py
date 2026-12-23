@@ -185,6 +185,14 @@ ROLE_DROP_TITLE_RE = re.compile(
     r"consultant|supervisor|administrator|examiner|inspector)\b",
     re.I,
 )
+INTERN_TITLE_RE = re.compile(r"\b(?:interns?|internship|co-?op|summer\s+analyst)\b", re.I)
+# Senior titles that still drop even when the title says intern or co-op.
+ROLE_HARD_DROP_TITLE_RE = re.compile(
+    r"\b(?:senior|sr\.?|lead|director|head\s+of|principal|chief|vp|"
+    r"vice\s+president|president|attorney|lawyer|counsel(?:or)?|physician|"
+    r"nurse|engineer|architect)\b",
+    re.I,
+)
 JUNIOR_ANALYST_RE = re.compile(r"\bjunior\s+analyst\b", re.I)
 ROLE_EXTRA_DROP_TITLE_RE = re.compile(
     r"\b(?:warehouse|driver|babysitter|nanny|caregiver|pet|dishwasher|barista|"
@@ -238,17 +246,23 @@ def insurance_signal(title: str) -> str | None:
 def role_title_kind(title: str) -> str | None:
     """Return 'Internship' or 'Entry level' when the title fits; None to drop."""
     t = title or ""
+    intern_like = bool(INTERN_TITLE_RE.search(t))
     has_intern_student = bool(re.search(r"\b(?:interns?|internship|student)\b", t, re.I))
     # Drop titles: senior/professional roles. "junior analyst" is allowed.
+    # Intern, co-op, and summer analyst titles keep soft role words such as
+    # analyst, specialist, or manager, but still drop true senior titles.
     drop_check = JUNIOR_ANALYST_RE.sub(" ", t)
-    if ROLE_DROP_TITLE_RE.search(drop_check):
+    if intern_like:
+        if ROLE_HARD_DROP_TITLE_RE.search(drop_check):
+            return None
+    elif ROLE_DROP_TITLE_RE.search(drop_check):
         return None
     # Drop side-job words unless the title also says intern or student.
     if ROLE_EXTRA_DROP_TITLE_RE.search(t) and not has_intern_student:
         return None
     if not ROLE_KEEP_TITLE_RE.search(t):
         return None
-    if re.search(r"\b(?:interns?|internship)\b", t, re.I):
+    if intern_like:
         return "Internship"
     return "Entry level"
 
