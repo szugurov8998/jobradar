@@ -8,11 +8,12 @@ that fit his profile. It is a static site with no build step and no paid tools.
 
 - Fetches jobs from these sources:
   - **JSearch** (RapidAPI, `/search-v2`, covers Google for Jobs postings). Needs `RAPIDAPI_KEY`.
-    It has **6 saved queries**: the two part-time / student queries plus four NYC insurance
-    queries (*claims assistant New York*, *underwriting assistant New York*, *insurance agency
-    customer service representative New York*, *insurance intern New York*). Each run makes
-    **5 calls** (the free plan allows 200 calls a month). One query is skipped each day in
-    rotation, so every query runs 5 days out of 6.
+    Each run makes **5 calls** (the free plan allows 200 calls a month): **4 company-targeted
+    carrier queries + 1 insurance query**. It has **50 carrier queries** for 25 big carriers
+    (two forms each: `<company> intern New York` and `<company> underwriting OR claims New
+    York`) plus **4 rotating insurance queries**. The rotation is described below. Results
+    from a carrier query keep source `JSearch` and get **"Carrier search"** as the second
+    match reason. The two old general student queries are no longer in the 5-call rotation.
   - **NYC Jobs** (NYC Open Data "Jobs NYC Postings", Socrata dataset `kpav-sd4t`, official DCAS
     city job board). Read without a key. Only part-time rows are requested, and `Internal`
     postings are skipped.
@@ -20,13 +21,18 @@ that fit his profile. It is a static site with no build step and no paid tools.
     `/mall/job_help_wanted-.../`). Read without a key.
   - **Carrier and broker career sites**: 31 public JSON feeds (Workday, Greenhouse, Lever,
     SmartRecruiters) for insurance carriers, brokers, and insurtechs with New York City roles.
-    No key, no card, no paid scraping. The card shows a source label like
+    No key, no card, no paid scraping. **In cloud runs, 13 sources stay active**: 10 Greenhouse
+    boards, 1 Lever board, and 2 SmartRecruiters boards. The 18 Workday sources are **local
+    only**: when `GITHUB_ACTIONS=true`, the code skips them before any request and logs
+    `skipped: Workday blocks cloud IPs, use local mode`. In cloud runs, the company-targeted
+    JSearch queries above cover the big Workday carriers. The card shows a source label like
     **"Carrier: Travelers"**. Each company is capped at **10 kept jobs**. Every career-site
     match gets **"Carrier site"** as the second reason and a **+15** score boost. The full
     source list and refresh steps are below.
 - Normalizes every listing to one shape, dedupes by company + title + location. When a carrier
   career site and JSearch list the same job (company + title + location), the carrier entry
-  wins. Carrier sources run in parallel with the other sources. Each source has a **12 second**
+  wins. Non-Workday carrier boards run in parallel with the other sources; Workday sources run
+  one at a time in local runs only. Each source has a **12 second**
   timeout (under 15s). One failed source is logged as `skipped` and the other sources still
   save.
 - Drops MLM and commission spam before scoring. Company blocklist: Vector Marketing, Cutco,
@@ -49,7 +55,8 @@ that fit his profile. It is a static site with no build step and no paid tools.
   nanny, caregiver, pet, dishwasher, barista, server, cook, cleaner, brand ambassador, animal
   care, wine, cellar, closer, unless the title also has intern or student. The first match reason
   is **"Internship"** or **"Entry level"**. For carrier-site jobs, the second reason is
-  **"Carrier site"**.
+  **"Carrier site"**. For JSearch jobs from a company-targeted carrier query, the second
+  reason is **"Carrier search"** (source stays `JSearch`).
 - **Insurance track (strict title tag):** a job is tagged `"tag": "insurance"` only when its
   **title** contains insurance, claims, underwriting, underwriter, adjuster, actuarial, or
   policy. Description text never tags a job. Insurance-tagged jobs get +25 score points and a
@@ -101,7 +108,15 @@ endpoint returned for that test (Workday: matches for `searchText "intern New Yo
 Selective which uses `"New York"`; other ATS: jobs on the public board). Kept counts after the
 filters are lower and change daily, and one request reads at most 20 results per company.
 
-**How the carrier fetch handles Workday rate limits:**
+**Workday is local only.** Workday blocks datacenter IPs: GitHub Actions run #7 got HTTP 429
+for all 18 Workday sources on all 3 attempts, and both free proxies failed. So every Workday
+source has `local_only: True`. When `GITHUB_ACTIONS=true`, the fetch skips it before any
+request, logs `skipped: Workday blocks cloud IPs, use local mode`, and the source line shows
+`status=skipped | route=local`. Greenhouse, Lever, and SmartRecruiters are not marked and stay
+active in cloud runs (13 sources). The retry, header, and proxy steps below run only in local
+mode (home IP).
+
+**Local-mode Workday handling:**
 - Workday sources run one at a time, **1.5 seconds apart**. Other boards (Greenhouse, Lever,
   SmartRecruiters) still run in parallel.
 - Each Workday source gets up to **3 attempts**. A 403, 429, or 5xx reply waits **2 seconds**
@@ -207,6 +222,26 @@ Skipped sources (checked, but no usable free public JSON feed):
    log or the decrypted output. If a source fails in a live run, it is logged as `skipped` and
    the other sources still save.
 
+### JSearch rotation (cloud carrier coverage)
+
+Each daily run uses 5 JSearch calls: the next **4 carrier queries** plus **1 insurance query**.
+
+- **Carrier names (25):** Travelers, Chubb, The Hartford, AIG, MetLife, New York Life,
+  Prudential, MassMutual, Guardian, Zurich, Allianz, Nationwide, CNA, Markel, Everest,
+  W.R. Berkley, Arch, Starr, Munich Re, Swiss Re, Hiscox, Marsh, Aon, WTW, Gallagher.
+- **Carrier query forms (50):** first all 25 `<company> intern New York` queries, then all 25
+  `<company> underwriting OR claims New York` queries. The cursor moves **4 places per day**
+  and wraps at the end. In the first 6-7 runs it covers 24-25 carriers with the intern form;
+  after that the underwriting/claims forms start, and all 50 carrier queries finish in
+  **13 runs** (about 12-13 days at one run a day). Then the cycle repeats.
+- **Insurance query (4, one per run):** claims assistant New York; underwriting assistant New
+  York; insurance agency customer service representative New York; insurance intern New York.
+- **Marking:** JSearch jobs from a carrier query keep `"source": "JSearch"` and get
+  **"Carrier search"** as the second match reason. Generic JSearch jobs do not get this
+  reason. The site keeps older postings until they fall out of the top 20.
+- Rotation is picked by the New York date, so the order is stable for the day. To see the
+  next queries, call `select_jsearch_queries()` in `jobradar_sources.py`.
+
 ### Notes on NYC Jobs
 
 - No key, no card. The script calls `https://data.cityofnewyork.us/resource/kpav-sd4t.json`
@@ -274,7 +309,9 @@ python -m http.server 8000 -d docs
 
 Do not open the page with `file://`; the browser needs `http://localhost` or `https://`
 for WebCrypto. `--mock` marks the data `"sample": true` inside, so the page shows a yellow
-"Sample data" banner. The first live run replaces it with real listings. If a source fails or a
+"Sample data" banner. To preview the cloud skip behavior with mocks, run
+`GITHUB_ACTIONS=true python fetch_jobs.py --mock --out /tmp/mock_cloud.json`; the 18 Workday
+sources show as skipped and the 13 other carrier boards stay active. The first live run replaces it with real listings. If a source fails or a
 key is missing, that source is skipped and logged. If no source can run, or
 `JOBRADAR_PASSPHRASE` is missing in a live run, the script exits with an error and does not
 overwrite `docs/jobs.json`.
@@ -343,13 +380,16 @@ clock reads 07. So it runs at 7:00 AM New York all year.
 ## Change the profile
 
 Edit the constants in `jobradar_common.py` (`PAY_FLOOR_HOURLY`, `PAY_FLOOR_ANNUAL`, `MAX_JOBS`) and
-`jobradar_sources.py` (`JSEARCH_QUERIES`, `JSEARCH_MAX_CALLS`, `NYC_JOBS_LIMIT`,
-`RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Carrier sources are in `jobradar_careers.py`
-(`CARRIER_SOURCES`, `CARRIER_MAX_JOBS_PER_COMPANY`, `CARRIER_TIMEOUT`, `WORKDAY_SEARCH_TEXT`).
+`jobradar_sources.py` (`JSEARCH_CARRIER_NAMES`, `JSEARCH_CARRIER_QUERIES`,
+`JSEARCH_INSURANCE_QUERIES`, `JSEARCH_MAX_CALLS`, `JSEARCH_CARRIER_CALLS_PER_RUN`,
+`NYC_JOBS_LIMIT`, `RUSREK_LIST_URLS`, `RUSREK_MAX_DETAILS`). Carrier sources are in
+`jobradar_careers.py` (`CARRIER_SOURCES`, `CARRIER_MAX_JOBS_PER_COMPANY`, `CARRIER_TIMEOUT`,
+`WORKDAY_SEARCH_TEXT`, `LOCAL_ONLY_SKIP_MESSAGE`).
 Filter constants are at the top of `fetch_jobs.py`: `NYC_AREAS`, `NEARBY_NJ`, `NEARBY_NY`,
 `EXCLUDE_PHRASES`, `BLOCKED_COMPANY_RE`, `BLOCKED_PHRASE_RE`, `SENIOR_TITLE_RE`,
 `INSURANCE_TITLE_RE`, `INSURANCE_OFF_TOPIC_RE`, `INSURANCE_SENIOR_TITLE_RE`,
-`ROLE_KEEP_TITLE_RE`, `ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`, `CARRIER_BOOST`.
-Scoring and skip rules are in `evaluate()`. Insurance detection is in `insurance_signal()`; the
-entry-level title check is in `role_title_kind()`. The ntfy push is in `send_ntfy()`.
+`ROLE_KEEP_TITLE_RE`, `ROLE_DROP_TITLE_RE`, `ROLE_EXTRA_DROP_TITLE_RE`, `CARRIER_BOOST`,
+`CARRIER_REASON`, `CARRIER_SEARCH_REASON`.
+Scoring and skip rules are in `evaluate()`. Insurance detection is in `insurance_signal()`;
+the entry-level title check is in `role_title_kind()`. The ntfy push is in `send_ntfy()`.
 Area chips are in `docs/app.js` (`AREAS`).
